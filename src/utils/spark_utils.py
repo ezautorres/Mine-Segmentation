@@ -18,10 +18,7 @@ Functions
 """
 # Necessary imports.
 import os
-from pyspark.sql import (
-    SparkSession,
-    DataFrame,
-)
+from pyspark.sql import SparkSession, DataFrame
 
 class SparkManager:
     
@@ -48,9 +45,10 @@ class SparkManager:
             .config("spark.ui.enabled", "false")
             .config("spark.executorEnv.PYTHONPATH", base_dir)
             .config("spark.driverEnv.PYTHONPATH", base_dir)
+            .config("spark.sql.parquet.int96RebaseModeInRead", "LEGACY")
+            .config("spark.sql.parquet.int96RebaseModeInWrite", "LEGACY")
             .getOrCreate()
         )
-
         return SparkManager._spark
     
 def register_udf(
