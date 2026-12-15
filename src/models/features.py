@@ -3,7 +3,7 @@ features.py
 -----------
 
 Author : Ezau Faridh Torres Torres.
-Date   : September 2026.
+Date   : December 2026.
 """
 import math
 import operator
@@ -11,21 +11,22 @@ from dataclasses import dataclass
 from functools import reduce
 from typing import Dict, List, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Column
-from .model_utils import safe_div
-from .constants import (
-    SEGMS,
-    DELAY_BUCKETS,
-    SEGM_G,
-    BH,
-    VENTIL_GROUPS,
-    PRODUCTS,
-    RATIOS,
-    RISK_LEVELS,
-    COLORS,
-    STATUS_RULES_LABELS,
-    OUTS_CAP_BALANCE_MIX,
-)
+from .constants import *
 
+
+def add_eligibility(df: DataFrame) -> DataFrame:
+    """
+    Flag each (cuadrilla_id, week) as eligible for clustering.
+    """
+    return (
+        df
+        .withColumn(
+            "is_eligible",
+            (F.col("has_features") == 1)
+            & (F.coalesce(F.col("n_reqs"), F.lit(0)) > 0)
+            & (F.coalesce(F.col("n_plans"), F.lit(0)) > 0)
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -75,14 +76,6 @@ def default_shrink_specs() -> Sequence[ShrinkSpec]:
         )
         for g in SEGM_G
     ]
-    #specs += [ #? Finished_orders.
-    #    ShrinkSpec(
-    #        "rt_finished_orders",
-    #        "n_finished_orders",
-    #        "n_historical_orders",
-    #        "intensity",
-    #    ),
-    #]
     specs += [ #? Clients with finished orders.
         ShrinkSpec(
             "rt_clients_with_finished_orders",
@@ -170,16 +163,6 @@ def default_shrink_specs() -> Sequence[ShrinkSpec]:
         for s in STATUS_RULES_LABELS
     ]
 
-    #! ADMISIBLES.
-    #specs += [ #? Coverage.
-    #    ShrinkSpec(
-    #        "rt_coverage",
-    #        "n_total_clients",
-    #        "n_original_clients",
-    #        "coverage",
-    #    ),
-    #]
-
     return specs
 
 
@@ -199,8 +182,8 @@ def compute_priors(
         Sequence of specification objects.
         Each must have 'num', 'den', and 'out' attributes.
     default_fallback : float
-        Value returned if the denominator sum is zero or null
-        (default 0.5).
+        Value returned if the denominator sum is zero or
+        null (default 0.5).
 
     Returns
     -------
@@ -211,11 +194,16 @@ def compute_priors(
     Example
     -------
     {
-        rt_{c}_client for c in COLORS
-        rt_clients_bucket_{b} for for b in DELAY_BUCKETS
-        rt_segm_{s}_clients for s in SEGMS
+        rt_segm_{s}_clients for s in SEGS
+        rt_bucket_{b}_clients for b in DELAY_BUCKETS
+        rt_{g}_clients for g in SEGM_G
+        rt_clients_with_finished_orders
+        rt_BH_{m}_clients for m in BH
+        rt_{v}_ventil_clients for v in VENTIL_GROUPS
+        rt_clients_with_current_orders
+        rt_{c}_clients for c in COLORS
+        rt_risk_{r}_clients for r in RISK_LEVELS
         rt_digital
-        rt_risk_level_{i}_reqs for i in RISK_LEVELS
         rt_{p}_reqs for p in PRODUCTS
         rt_{s}_status_plan for s in STATUS_RULES_LABELS
     }
@@ -232,7 +220,7 @@ def compute_priors(
                 )
             ).alias(f"_n_{s.out}")
         )
-        # Denominators
+        # Denominators.
         aggs.append(
             F.sum(
                 F.coalesce(
@@ -276,12 +264,13 @@ def build_features(
         Sequence of specification objects.
         Each must have 'num', 'den', and 'out' attributes.
     m : float
-        Pseudo-conteos del encogimiento. m significa que una cuadrilla
-        necesita ~m solicitudes de un producto para que su tasa observada
-        pese más que el prior.
+        Shrinkage pseudo-counts. m means that a group requires ~m
+        requests for a product in order for its observed rate to
+        carry more weight than the prior.
     """
     # Adding eligibility.
     df = add_eligibility(df)
+    df = _deflate_by_week(df)
 
     # Preprosing some columns.
     overdue_balance = _coalesce_numerical_column("overdue_balance")
@@ -289,24 +278,18 @@ def build_features(
     risk_cap_balance =_coalesce_numerical_column("risk_cap_balance")
     outs_cap_balance = _coalesce_numerical_column("outs_cap_balance")
     paid_amount = _coalesce_numerical_column("paid_amount")
-    paid_cap_balance = _coalesce_numerical_column("paid_cap_balance")
 
     n_total_clients = _coalesce_numerical_column("n_total_clients")
     n_historical_orders = _coalesce_numerical_column("n_historical_orders")
-    n_finished_orders = _coalesce_numerical_column("n_finished_orders")
-    n_clients_with_finished_orders = _coalesce_numerical_column("n_clients_with_finished_orders")
     n_current_orders = _coalesce_numerical_column("n_current_orders")
     n_clients_with_current_orders = _coalesce_numerical_column("n_clients_with_current_orders")
     n_reqs = _coalesce_numerical_column("n_reqs")
-    n_clients_with_reqs = _coalesce_numerical_column("n_clients_with_reqs")
     n_plans = _coalesce_numerical_column("n_plans")
-    n_clients_with_plan_info = _coalesce_numerical_column("n_clients_with_plan_info")
-    n_original_clients = _coalesce_numerical_column("n_original_clients")
 
 
     df = (
         df
-        #! Main flows (por cliente).
+        #! Main flows per client.
         .withColumn(
             "log_overdue_balance_per_client",
             _log_ratio1(overdue_balance, n_total_clients)
@@ -319,54 +302,19 @@ def build_features(
             "log_risk_cap_balance_per_client",
             _log_ratio1(risk_cap_balance, n_total_clients)
         )
-        .withColumn(
-            "log_outs_cap_balance_per_client",
-            _log_ratio1(outs_cap_balance, n_total_clients)
-        )
-        .withColumn(
-            "log_paid_amount_per_client",
-            _log_ratio1(paid_amount, n_total_clients)
-        )
-        .withColumn(
-            "log_paid_cap_balance_per_client",
-            _log_ratio1(paid_cap_balance, n_total_clients)
-        )
 
-        #! Composición del saldo (dinero / dinero).
-        .withColumn(
-            "log_rt_risk_outs",
-            _log_ratio1(risk_cap_balance, outs_cap_balance)
-        )
-        .withColumn(
-            "log_rt_overdue_outs",
-            _log_ratio1(overdue_balance, outs_cap_balance)
-        )
+        #! Saldos.
         .withColumn(
             "log_rt_overdue_risk",
             _log_ratio1(overdue_balance, risk_cap_balance)
         )
         .withColumn(
-            "log_rt_interest_outs",
-            _log_ratio1(interest_flow, outs_cap_balance)
-        )
-        .withColumn(
             "log_rt_paid_outs",
-            _log_ratio1(paid_amount, outs_cap_balance))
-
-        .withColumn(
-            "log_rt_amortized",
-            _log_ratio1(paid_cap_balance, paid_cap_balance + outs_cap_balance)
-        )
-        .withColumn(
-            "log_paid_vs_overdue",
-            _log_ratio2(paid_amount, overdue_balance)
+            _log_ratio1(paid_amount, outs_cap_balance)
         )
 
-        #! Conteos por cliente.
-        .withColumn(
-            "log_orders_per_client",
-            _log_ratio1(n_current_orders, n_total_clients)
-        )
+
+        #! Clients counts.
         .withColumn(
             "log_reqs_per_client",
             _log_ratio1(n_reqs, n_total_clients)
@@ -376,33 +324,17 @@ def build_features(
             _log_ratio1(n_plans, n_total_clients)
         )
         .withColumn(
-            "log_finished_orders_per_client",
-            _log_ratio1(n_finished_orders, n_total_clients)
-        )
-        .withColumn(
             "log_historical_orders_per_client",
             _log_ratio1(n_historical_orders, n_total_clients)
         )
 
-        #! Intensidad entre activos.
+        #! Active clients.
         .withColumn(
             "log_orders_per_active_client",
             _log_ratio1(n_current_orders, n_clients_with_current_orders)
         )
-        .withColumn(
-            "log_outs_per_active_client",
-            _log_ratio1(outs_cap_balance, n_clients_with_current_orders)
-        )
-        .withColumn(
-            "log_reqs_per_req_client",
-            _log_ratio1(n_reqs, n_clients_with_reqs)
-        )
-        .withColumn(
-            "log_plans_per_plan_client",
-            _log_ratio1(n_plans, n_clients_with_plan_info)
-        )
 
-        #! Ticket por orden.
+        #! Ticket per order.
         .withColumn(
             "log_outs_per_order",
             _log_ratio1(outs_cap_balance, n_current_orders)
@@ -412,62 +344,28 @@ def build_features(
             _log_ratio1(paid_amount, n_current_orders)
         )
 
-        #! Conteo / conteo.
+        #! Counts.
         .withColumn(
             "log_rt_plans_reqs",
             _log_ratio2(n_plans, n_reqs)
         )
-        .withColumn(
-            "log_rt_finished_reqs",
-            _log_ratio2(n_finished_orders, n_reqs))
-        .withColumn(
-            "log_rt_reqs_historical",
-            _log_ratio2(n_reqs, n_historical_orders)
-        )
-        .withColumn(
-            "log_rt_current_historical",
-            _log_ratio2(n_current_orders, n_historical_orders)
-        )
     )
 
-    # 1. Intensity.
+    # Intensity.
     blocks = {
         "intensity": [
             "log_overdue_balance_per_client",
             "log_interest_per_client",
             "log_risk_cap_balance_per_client",
-            #"log_outs_cap_balance_per_client",
-            #"log_paid_amount_per_client",
-            #"log_paid_cap_balance_per_client",
-
-            #"log_rt_risk_outs",
-            #"log_rt_overdue_outs",
             "log_rt_overdue_risk",
-            #"log_rt_interest_outs",
             "log_rt_paid_outs",
-            #"log_rt_amortized",
-            #"log_paid_vs_overdue",
-
-            #"log_orders_per_client",
             "log_reqs_per_client",
             "log_plans_per_client",
-            #"log_finished_orders_per_client",
             "log_historical_orders_per_client",
-
             "log_orders_per_active_client",
-            #"log_outs_per_active_client",
-            #"log_reqs_per_req_client",
-            #"log_plans_per_plan_client",
-
             "log_outs_per_order",
             "log_paid_per_order",
-
             "log_rt_plans_reqs",
-            #"log_rt_finished_reqs",
-            #"log_rt_reqs_historical",
-            #"log_rt_current_historical",
-
-
         ],
     }
 
@@ -480,11 +378,16 @@ def build_features(
     df = df.select(
         "*",
         *[
-            safe_div(F.col(num), F.col(den)).alias(name)
+            _safe_div(F.col(num), F.col(den)).alias(name)
             for name, (num, den) in RATIOS.items()
         ]
     )
-    df, c_sld = _ilr(df, OUTS_CAP_BALANCE_MIX, "outs_cap_balance_MIX", eps=0.01)
+    df, c_sld = _ilr(
+        df,
+        OUTS_CAP_BALANCE_MIX,
+        "outs_cap_balance_MIX",
+        eps=0.01,
+    )
     blocks["outs_cap_balance_MIX"] = c_sld
 
     # Mixes.
@@ -500,19 +403,45 @@ def build_features(
     return df, blocks
 
 
-def add_eligibility(df: DataFrame) -> DataFrame:
+def _deflate_by_week(
+    df: DataFrame,
+    cols: Tuple = (
+        "interest_flow",
+        "risk_cap_balance",
+        "outs_cap_balance",
+        "paid_amount",
+        "paid_cap_balance",
+        "overdue_balance",
+    ),
+) -> DataFrame:
     """
-    Clasify the eligibility of each (cuadrilla_id, week).
     """
-    return (
+    med = (
         df
-        .withColumn(
-            "_has_clients",
-            (F.coalesce(F.col("n_total_clients"), F.lit(0.0)) > 0) &
-            (F.coalesce(F.col("outs_cap_balance"), F.lit(0.0)) > 0)
+        .where(F.col("n_total_clients") > 0)
+        .groupBy("week")
+        .agg(
+            *[
+                F.expr(
+                    f"percentile_approx({c} / n_total_clients, 0.5)"
+                ).alias(f"_m_{c}")
+                for c in cols
+            ]
         )
-        .withColumn("_eligible", F.col("_has_clients"))
     )
+    out = df.join(med, on="week", how="left")
+
+    for c in cols:
+        m = F.col(f"_m_{c}")
+        out = (
+            out
+            .withColumn(
+                c,
+                F.when(m > 0, F.col(c) / m).otherwise(F.col(c))
+            )
+        )
+
+    return out.drop(*[f"_m_{c}" for c in cols])
 
 
 def _ilr(
@@ -522,14 +451,8 @@ def _ilr(
     eps: float = 1e-6,
 ) -> Tuple[DataFrame, List[str]]:
     """
-    Coordenadas ILR de una composición, con partición binaria secuencial.
-
-        ilr_j = sqrt( j/(j+1) ) * ( mean(log x_1..x_j) - log x_{j+1} ),  j = 1..D-1
-
-    Los ceros se tratan por reemplazo multiplicativo (suma eps y re-cierra la
-    composición a 1), porque log(0) no existe. Las D-1 coordenadas resultantes
-    son ortonormales y de rango completo: la distancia euclidiana entre ellas
-    es la distancia de Aitchison entre las composiciones originales.
+        ilr_j = sqrt(j/(j+1)) * (mean(log x_1,...,x_j) - log x_{j+1})
+        j = 1,...,D-1.
     """
     cols = [
         F.greatest(
@@ -552,13 +475,14 @@ def _ilr(
 
     return out, names
 
+
 def _shrunk(
     spec,
     prior: float,
     m: float
 ) -> Column:
     """
-    (num + m·prior) / (den + m).
+    (num + m*prior) / (den + m).
     """
     num = F.coalesce(F.col(spec.num).cast("double"), F.lit(0.0))
     den = F.coalesce(F.col(spec.den).cast("double"), F.lit(0.0))
@@ -573,53 +497,26 @@ def _coalesce_numerical_column(
     return F.coalesce(F.col(col).cast(data_type), F.lit(0.0))
 
 
+def _safe_div(num: Column, den: Column) -> Column:
+    """
+    Calculates num / den, returning null if denominator is null
+    or zero.
+    """
+    return F.when(
+        den.isNull() | (den == 0),
+        F.lit(None).cast("double")
+    ).otherwise(num / den)
+
+
 def _log_ratio1(a: Column, b: Column) -> Column:
     """
     log1p(a / b) = log((a + b) / b).
     """
-    return F.log1p(safe_div(a, b))
+    return F.log1p(_safe_div(a, b))
+
 
 def _log_ratio2(a: Column, b: Column) -> Column:
     """
     log((a + 1)/(b + 1)).
     """
     return F.log((a + 1) / (b + 1))
-
-
-def deflate_by_week(
-    df: DataFrame,
-    cols: Tuple = (
-        "interest_flow",
-        "risk_cap_balance",
-        "outs_cap_balance",
-        "paid_amount",
-        "paid_cap_balance",
-        "overdue_balance",
-    )
-) -> DataFrame:
-    """
-    """
-    med = (
-        df
-        .where(F.col("n_total_clients") > 0)
-        .groupBy("week")
-        .agg(
-            *[
-                F.expr(f"percentile_approx({c} / n_total_clients, 0.5)").alias(f"_m_{c}")
-                for c in cols
-            ]
-        )
-    )
-    out = df.join(med, on="week", how="left")
-
-    for c in cols:
-        m = F.col(f"_m_{c}")
-        out = (
-            out
-            .withColumn(
-                c,
-                F.when(m > 0, F.col(c) / m).otherwise(F.col(c))
-            )
-        )
-
-    return out.drop(*[f"_m_{c}" for c in cols])

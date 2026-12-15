@@ -6,7 +6,8 @@ Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import logging
-from pyspark.sql import SparkSession
+from typing import Optional
+from pyspark.sql import SparkSession, DataFrame
 from functools import reduce
 from .collection import (
     get_cuadrilla_info,
@@ -26,7 +27,7 @@ def get_dataset(
     logger: logging.Logger,
     saving_mode: bool = False,
     table_name: str = "",
-):
+) -> Optional[DataFrame]:
     """
     """
     weeks = get_weeks_around(spark, pivot_week, n_history_weeks)

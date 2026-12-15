@@ -1,120 +1,186 @@
 """
 model.py
 --------
+
+Author : Ezau Faridh Torres Torres.
+Date   : December 2026.
 """
-import os
-from pyspark.sql import DataFrame, functions as F, Window
-from .features import default_shrink_specs, deflate_by_week
+import logging
+from typing import Sequence, Dict
+from pyspark.sql import DataFrame, SparkSession, functions as F, Window
+from utils.generals import save_csv
+from data.dataset import get_dataset
 from .prior_analysis import feature_analysis, select_k
-from .training import score, fit_segmenter
-from .perfil import perfil_clusters
-from .model_utils import save_csv
-from .stability import check_rf
-
-SHRINK_SPECS = default_shrink_specs()
+from .stability import check_rf, perfil_clusters
+from .training import Segmenter, score, fit_segmenter
 
 
-def apply_model(
+def get_model(
+    spark: SparkSession,
+    train_mode: bool,
+    train_pivot_week: int,
+    n_history_weeks: int,
+    n_depth_weeks: int,
+    min_weeks: int,
+    n_clusters: int,
+    specs: Sequence,
+    config: Dict,
+    model_path: str,
+    logger: logging.Logger,
+) -> Segmenter:
+    """
+    """
+    if train_mode:
+        logger.info("Train mode active.")
+        logger.info("   Generating train dataset.")
+        #df_dataset = get_dataset(
+        #    spark=spark,
+        #    pivot_week=train_pivot_week,
+        #    n_history_weeks=n_history_weeks,
+        #    n_depth_weeks=n_depth_weeks,
+        #    min_weeks=min_weeks,
+        #    logger=logger,
+        #    saving_mode=False,
+        #)
+        df_dataset = (
+            spark.table(f"ws_cyc_analitica.tt_1200456_mines_{train_pivot_week}_{n_history_weeks}_{n_depth_weeks}")
+            .where(F.col("week").between(202610, 202625))
+        )
+        logger.info("   Train dataset loaded successfully.")
+
+        logger.info("   Exploring train dataset.")
+        _run_explore(
+            spark=spark,
+            df=df_dataset,
+            n_depth_weeks=n_depth_weeks,
+            n_clusters=n_clusters,
+            specs=specs,
+            config=config,
+        )
+
+        logger.info("   Training model.")
+        seg = _run_train(
+            df=df_dataset,
+            n_depth_weeks=n_depth_weeks,
+            n_clusters=n_clusters,
+            specs=specs,
+            config=config,
+            model_path=model_path,
+            previous=None,
+        )
+        logger.info("   Model trained successfully.")
+
+        return seg
+
+    else:
+
+        return Segmenter.load(f"{model_path}")
+
+
+def _run_explore(
+    spark: SparkSession,
     df: DataFrame,
     n_depth_weeks: int,
-    logger,
-    df_rf,
-    config: dict
-):
-    start_week = 202610
-    train_cut = 202625
-    end_week = 202640
+    n_clusters: int,
+    specs: Sequence,
+    config: Dict,
+) -> None:
+    """
+    """
+    feature_analysis(df, n_depth_weeks, specs)
 
-    df = df.where(F.col("week").between(start_week, end_week))
+    rows = []
+    for r in select_k(
+        df,
+        k_values=(n_clusters,),
+        n_depth_weeks=n_depth_weeks,
+        specs=specs,
+        block_weights=config["block_weights"],
+        drop_cols=config["drop_cols"]
+    ):
+        rows.append({**r})
 
-    df_raw = df
-    df = deflate_by_week(df)
-    df_train = df.where(F.col("week") < train_cut)
-
-    #feature_analysis(
-    #    df=df_raw,
-    #    n_depth_weeks=n_depth_weeks,
-    #    specs=SHRINK_SPECS,
-    #)
+    spark.createDataFrame(rows).show()
 
 
-    for name, cfg in config.items():
-        #for r in select_k(
-        #    df_train,
-        #    k_values=(5,),
-        #    n_depth_weeks=n_depth_weeks,
-        #    specs=SHRINK_SPECS,
-        #    block_weights=cfg["weights"],
-        #    drop_cols=cfg["drop"],
-        #):
-        #    print(
-        #        f"{name:12s} ARI={r['ari_estabilidad']:.3f} "
-        #        f"silueta={r['silhouette_media']:.3f}."
-        #    )
+def _run_train(
+    df: DataFrame,
+    n_depth_weeks: int,
+    n_clusters: int,
+    specs: Sequence,
+    config: Dict,
+    model_path: str,
+    previous,
+) -> Segmenter:
+    """
+    """
+    seg = fit_segmenter(
+        df=df,
+        k=n_clusters,
+        n_depth_weeks=n_depth_weeks,
+        specs=specs,
+        block_weights=config["block_weights"],
+        drop_cols=config["drop_cols"],
+        previous=previous
+    )
+    #seg.save(f"{model_path}")
+    return seg
 
-        seg = fit_segmenter(
-            df=df_train,
-            k=5,
-            n_depth_weeks=n_depth_weeks,
-            specs=SHRINK_SPECS,
-            disjoint_sampling=False,
-            block_weights=cfg["weights"],
-            drop_cols=cfg["drop"],
+
+def run_infer(
+    df: DataFrame,
+    seg: Segmenter,
+    specs: Sequence,
+) -> DataFrame:
+    """
+    """
+    return _stabilize_labels(score(df, seg, specs))
+
+
+def evaluate_model(
+    scored: DataFrame,
+    df_score: DataFrame,
+    df_rf: DataFrame,
+    week: int,
+) -> None:
+    tam = (
+        scored
+        .groupBy("week", "segment_estable")
+        .count()
+        .withColumn(
+            "pct",
+            F.col("count") / F.sum("count").over(Window.partitionBy("week"))
         )
-        scored = _stabilize_labels(
-            score(
-                df=df,
-                seg=seg,
-                specs=SHRINK_SPECS,
-            ),
-        ).cache()
+        .groupBy("week")
+        .pivot("segment_estable")
+        .agg(F.first("pct"))
+        .orderBy("week")
+    )
+    save_csv(tam, f"tamanos_segment_estable.csv")
 
-       #seg.save("/minas_kmeans_v1")
-
-        segm_col = "segment_estable"
-        tam = (
+    perfil_in = (
+        df_score
+        .join(
             scored
-            .groupBy("week", segm_col)
-            .count()
-            .withColumn(
-                "pct",
-                F.col("count") / F.sum("count").over(Window.partitionBy("week"))
-            )
-            .groupBy("week")
-            .pivot(segm_col)
-            .agg(F.round(F.first("pct"), 4))
-            .orderBy("week")
+            .select(
+                "cuadrilla_id",
+                "week",
+                "segment",
+                "segment_estable",
+            ),
+            on=["cuadrilla_id", "week"]
         )
-        save_csv(tam, f"{name}_tamanos_{segm_col}.csv")
-
-        perfil_in = (
-            df_raw
-            .join(
-                scored
-                .select(
-                    "cuadrilla_id",
-                    "week",
-                    "segment",
-                    "segment_estable",
-                ),
-                on=["cuadrilla_id", "week"]
-            )
-            .withColumn(
-                "n_planes_resueltos",
-                F.col("n_CUMPLIDO_status_plan") + F.col("n_INCUMPLIDO_status_plan")
-            )
+        .withColumn(
+            "n_planes_resueltos",
+            F.col("n_CUMPLIDO_status_plan") + F.col("n_INCUMPLIDO_status_plan")
         )
-        tabla = perfil_clusters(perfil_in, week=end_week)
-        save_csv(tabla, f"{name}_perfil.csv")
+    )
 
-        rf_info = check_rf(df_rf, scored)
-        save_csv(rf_info, f"rf_{name}.csv")
+    tabla = perfil_clusters(perfil_in, week=week)
+    save_csv(tabla, f"perfil.csv")
 
-        scored.unpersist()
-        #
-        # Reestimación conservando la identidad de los segmentos:
-        #prev = Segmenter.load("/ruta/modelos/minas_kmeans_v1")
-        #seg2 = fit_segmenter(abt_nuevo, k=5, depth=DEPTH, previous=prev)
+    rf_info = check_rf(df_rf, scored)
+    save_csv(rf_info, f"rf.csv")
 
 
 def _stabilize_labels(df: DataFrame, confirm_weeks: int = 3) -> DataFrame:

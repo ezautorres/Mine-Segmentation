@@ -14,7 +14,7 @@ from pyspark.ml.evaluation import ClusteringEvaluator
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 from typing import Sequence, Optional, Dict, List
-
+from .features import add_eligibility, compute_priors, build_features
 from .model_utils import (
     assert_no_nulls,
     disjoint_weeks,
@@ -22,7 +22,6 @@ from .model_utils import (
     block_scaling_vector,
 )
 from .pipeline import build_pipeline
-from .features import add_eligibility, compute_priors, build_features
 
 
 def prepare_train(
@@ -34,7 +33,7 @@ def prepare_train(
 ):
     df = add_eligibility(df)
     weeks = disjoint_weeks(df, n_depth_weeks)
-    raw = df.where(F.col("week").isin(weeks) & F.col("_eligible"))
+    raw = df.where(F.col("week").isin(weeks) & F.col("is_eligible"))
 
     priors = compute_priors(raw, specs)
     train, blocks = build_features(raw, priors, specs)
@@ -47,7 +46,7 @@ def prepare_train(
 
     features, block_of = flatten_blocks(blocks)
     svec = block_scaling_vector(features, block_of, block_weights)
-    
+
     return train, features, block_of, svec, priors
 
 
@@ -71,7 +70,7 @@ def feature_analysis(
         .sample(fraction=frac, seed=seed)
         .toPandas()
     )
-    
+
     uni = pd.DataFrame({
         "bloque": pd.Series(block_of),
         "pct_moda": pdf.apply(
@@ -83,7 +82,7 @@ def feature_analysis(
         "iqr": pdf.quantile(.75) - pdf.quantile(.25),
         "skew": pdf.skew(),
     })
-    
+
     for s in specs:
         if s.out in pdf:
             uni.loc[s.out, "pct_en_prior"] = np.isclose(pdf[s.out], priors[s.out]).mean()
@@ -224,7 +223,7 @@ def select_k(
             "n_train": n,
         })
     train.unpersist()
-    
+
     return results
 
 

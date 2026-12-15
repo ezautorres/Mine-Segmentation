@@ -1,23 +1,19 @@
 {
     "week"             : 202650,
+    "train_mode"       : true,
     "train_pivot_week" : 202640,
-    "n_history_weeks"  : 30,
+    "n_history_weeks"  : 35,
     "n_depth_weeks"    : 6,
     "min_weeks"        : 8,
-    "tbl_out"          : "ws_cyc_analitica.tt_1200456_minas",
-
+    "tbl_out"          : "ws_cyc_analitica.tt_1200456_mines",
+    "n_clusters"       : 5,
+    "model_path"       : "/trained",
     "CONFIG": {
-        "BASE" : {
-            "weights": {},
-            "drop": []
+        "block_weights": {
+            "clients_color_MIX" : 0.0,
+            "clients_risk_MIX"  : 0.0,
+            "status_plans_MIX"  : 0.0
         },
-        "Sin_ruido": {
-            "weights": {
-                "client_color_MIX"   : 0.0,
-                "client_risk_MIX"    : 0.0,
-                "status_plan_MIX"    : 0.0
-            },
-            "drop": []
-        }
+        "drop_cols": []
     }
 }

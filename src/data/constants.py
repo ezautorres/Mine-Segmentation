@@ -3,36 +3,37 @@ constants.py
 ------------
 
 Author : Ezau Faridh Torres Torres.
-Date   : November 2026.
+Date   : December 2026.
 """
-from typing import List, Tuple
+from typing import List, Dict, Tuple
 
-SEGMS: List[int] = [1, 3]
-DELAY_BUCKETS: List[str] = ["0", "1", "2", "3", "4_6", "7_9"]
-SEGM_G: List[str] = ["G1", "G2", "G3", "G4"]
-BH: List[int] = [1, 2, 3, 4]
-VENTIL: List[int] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-    11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+SEGMS         : List[int] = [1, 3]
+DELAY_BUCKETS : List[str] = ["0", "1", "2", "3", "4_6", "7_9"]
+SEGM_G        : List[str] = ["G1", "G2", "G3", "G4"]
+BH            : List[int] = [1, 2, 3, 4]
+VENTIL        : List[int] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    12, 13, 14, 15, 16, 17, 18, 19, 20
 ]
-VENTIL_GROUPS = {
-    "01_05": [v for v in VENTIL if 1  <= int(v) <= 5],
-    "06_10": [v for v in VENTIL if 6  <= int(v) <= 10],
-    "11_15": [v for v in VENTIL if 11 <= int(v) <= 15],
-    "16_20": [v for v in VENTIL if 16 <= int(v) <= 20],
+VENTIL_GROUPS : Dict[str, List[int]] = {
+    "01_05" : [v for v in VENTIL if 1  <= int(v) <= 5],
+    "06_10" : [v for v in VENTIL if 6  <= int(v) <= 10],
+    "11_15" : [v for v in VENTIL if 11 <= int(v) <= 15],
+    "16_20" : [v for v in VENTIL if 16 <= int(v) <= 20],
 }
-PRODUCTS: List[str] = [
+PRODUCTS      : List[str] = [
     "CONECTIVIDAD",
     "HOGAR",
     "MOVILIDAD",
     "EFECTIVO",
     "OTROS",
 ]
-PRODUCTS_EXTENDED: List[str] = PRODUCTS + ["TAZ"]
-RISK_LEVELS: List[int] = [1, 2, 3]
-COLORS: List[str] = ["GREEN", "YELLOW", "RED"]
+PRODUCTS_EXTENDED : List[str] = PRODUCTS + ["TAZ"]
+RISK_LEVELS       : List[int] = [1, 2, 3]
+COLORS            : List[str] = ["GREEN", "YELLOW", "RED"]
 
 STATUS_RULES : List[Tuple] = [
+
     # fiidtipoplan, fienviadotbco
     ((1, 11), 1, "VIGENTE"),     # ACTIVO_VIGENTE.
     ((1, 11), 2, "CUMPLIDO"),    # CUMPLIDO.
@@ -42,11 +43,11 @@ STATUS_RULES : List[Tuple] = [
     ((6,   ), 4, "INCUMPLIDO"),  # CANCELADO.
     ((6,   ), 5, "INCUMPLIDO"),  # INCUMPLIDO.
 ]
-STATUS_RULES_LABELS = list(
+STATUS_RULES_LABELS : List[int] = list(
     dict.fromkeys(r[2] for r in STATUS_RULES)
 )
 
-SUM_COLS = (
+SUM_COLS : List[str] = (
     [
         #! CTEU.
         "overdue_balance",
