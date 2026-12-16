@@ -135,6 +135,8 @@ def _run_train(
     previous,
 ) -> Segmenter:
     """
+    Fits the segmenter on the training set. To keep it for scoring
+    runs, uncomment seg.save.
     """
     seg = fit_segmenter(
         df=df,

@@ -315,6 +315,9 @@ def _deflate_by_week(
     ),
 ) -> DataFrame:
     """
+    Divides each amount column by the weekly median of that amount per
+    client, computed on the rows with n_total_clients > 0. The deflated
+    values replace the original columns.
     """
     med = (
         df

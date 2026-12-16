@@ -1,8 +1,26 @@
 # Pipeline Minas
 
-Cómo funciona el módulo `minas_segmentacion.py`, etapa por etapa, y qué tocar exactamente para cada cambio.
+Cómo funciona el paquete `src/models`, etapa por etapa, y qué tocar exactamente para cada cambio.
 
 ABT a nivel `(fiidcuadrilla, week)` · ventana de 6 semanas · paso 1 · Spark 3.2
+
+### Dónde está cada cosa
+
+Cada archivo de `src/models` solo importa de los que están arriba en esta tabla.
+
+| Archivo | Contenido |
+|---|---|
+| `constants.py` | `ORIENTATION`, `RATIOS`, `POSTERIOR_METRICS`, `SEED`, `SHRINK_M`, `CONFIRM_WEEKS`. Los catálogos del ABT vienen de `data/constants.py` |
+| `specs.py` | `ShrinkSpec` y `default_shrink_specs` |
+| `features.py` | `add_eligibility`, `compute_priors`, `build_features`, `fit_caps`, `apply_caps` |
+| `pipeline.py` | `validate_block_weights`, `select_blocks`, `flatten_blocks`, `block_scaling_vector`, `build_pipeline` |
+| `segmenter.py` | `Segmenter`: todo lo que viaja del fit al score, con `save` y `load` |
+| `stability.py` | `canonical_mapping` y `stabilize_labels` |
+| `training.py` | `prepare_training_set` y `fit_segmenter` |
+| `scoring.py` | `score` y `add_centroid_distances` |
+| `evaluation.py` | `segment_sizes`, `perfil_clusters` y `check_rf` |
+| `exploration.py` | `feature_analysis` y `select_k`. Solo se importa en modo entrenamiento |
+| `model.py` | Orquestación que usa `main.py`: `get_model`, `run_infer`, `evaluate_model` |
 
 ---
 
@@ -37,7 +55,7 @@ Las dos rutas comparten el mismo código de features. Lo que cambia es que una c
 | `pipeline.fit` — assembler → scaler → pesos → kmeans | *`model.transform` — medias, desviaciones y centroides congelados* |
 | `canonical_mapping` — prediction → segment | *mapping congelado del fit* |
 
-**Lo que viaja del fit al score** está todo dentro del objeto `Segmenter`: los `priors`, el `PipelineModel` (que carga las medias y desviaciones del scaler y los centroides), el `cluster_to_segment` y el `scaling_vec`. Se guardan juntos con `.save()` — el modelo en su carpeta y el resto en `meta.json`. Si alguna de esas piezas se separa de las otras, las etiquetas dejan de significar lo mismo.
+**Lo que viaja del fit al score** está todo dentro del objeto `Segmenter`: los `priors`, los `caps`, los `specs` y el `shrink_m` con que se construyeron las features, el `PipelineModel` (que carga las medias y desviaciones del scaler y los centroides), el `cluster_to_segment` y el `scaling_vec`. Se guardan juntos con `.save()`: el pipeline en `pipeline/` y el resto en `meta/`, los dos a través de Spark para que queden en el mismo filesystem. Si alguna de esas piezas se separa de las otras, las etiquetas dejan de significar lo mismo.
 
 ---
 
@@ -158,17 +176,17 @@ En tus datos bajó el churn de 15.7 % a 8.8 %. Ten en cuenta que las primeras `c
 
 | Quiero… | Toco |
 |---|---|
-| Que el riesgo pese más que la mezcla de producto | `block_weights` al llamar `fit_segmenter` |
-| Agregar o quitar una tasa condicional | `default_shrink_specs()` — un `ShrinkSpec` por tasa, con su bloque |
-| Cambiar qué define "sano" vs "deteriorado" | `ORIENTATION` — columnas y signos |
-| Que las tasas con poca evidencia se peguen más al prior | `shrink_m`, súbelo (40, 60…) |
-| Cambiar cuánto tarda una cuadrilla en moverse de segmento | `confirm_weeks` en `stabilize_labels` |
+| Que el riesgo pese más que la mezcla de producto | `block_weights` en `config/params.json`; truena si un bloque no existe |
+| Agregar o quitar una tasa condicional | `default_shrink_specs()` en `specs.py` — un `ShrinkSpec` por tasa, con su bloque |
+| Cambiar qué define "sano" vs "deteriorado" | `ORIENTATION` en `constants.py` — columnas y signos |
+| Que las tasas con poca evidencia se peguen más al prior | `SHRINK_M` en `constants.py`, súbelo (40, 60…) |
+| Cambiar cuánto tarda una cuadrilla en moverse de segmento | `CONFIRM_WEEKS` en `constants.py` |
 | Usar la mezcla de colocación en vez de la de saldo | `mix_source="monto"` |
 | Meter las dos mezclas | `include_both_mixes=True` — 14 coordenadas para un concepto, mídelo antes |
 | Agregar una feature nueva | `build_features` + asignarla a un bloque en `blocks` |
 | Cambiar *k* | `fit_segmenter(k=…)`; ver la nota de abajo |
 | Cambiar qué cuenta como "sin actividad" | `add_eligibility` |
-| Renombrar columnas de conteo | `default_shrink_specs()` — los campos `num` y `den` |
+| Renombrar columnas de conteo | `default_shrink_specs()` en `specs.py` — los campos `num` y `den` |
 | Ver si el modelo se aplica fuera de su espacio | `score(…, with_distances=True)` + `drift_report` |
 
 > **Cambiar k.** Con *k* distinto no hay continuidad posible de segmento: `canonical_mapping` lo rechaza a propósito en vez de inventar un emparejamiento. Un cambio de *k* es una versión nueva del modelo y hay que comunicarlo a quien consume las etiquetas.
