@@ -47,6 +47,8 @@ class SparkManager:
             .config("spark.driverEnv.PYTHONPATH", base_dir)
             .config("spark.sql.parquet.int96RebaseModeInRead", "LEGACY")
             .config("spark.sql.parquet.int96RebaseModeInWrite", "LEGACY")
+            # Applies to the whole run: exploration, training and scoring.
+            .config("spark.sql.codegen.wholeStage", "false")
             .getOrCreate()
         )
         return SparkManager._spark

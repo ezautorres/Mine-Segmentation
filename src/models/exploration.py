@@ -11,7 +11,7 @@ Date   : December 2026.
 """
 import numpy as np
 import pandas as pd
-from pyspark.sql import SparkSession, DataFrame, functions as F
+from pyspark.sql import DataFrame, functions as F
 from sklearn.preprocessing import RobustScaler
 from sklearn.decomposition import PCA
 from pyspark.ml.evaluation import ClusteringEvaluator
@@ -34,7 +34,6 @@ def feature_analysis(
     Diagnostics of the training features on a sample of the disjoint
     weeks. Returns the tables; model.py decides where to write them.
     """
-    SparkSession.builder.getOrCreate().conf.set("spark.sql.codegen.wholeStage", "false")
     ts = prepare_training_set(
         df=df,
         n_depth_weeks=n_depth_weeks,
