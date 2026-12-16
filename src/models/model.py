@@ -1,18 +1,27 @@
 """
 model.py
 --------
+Entry point used by main.py. Only orchestration: reads the tables,
+calls the model modules and writes the reports.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import logging
 from typing import Sequence, Dict
-from pyspark.sql import DataFrame, SparkSession, functions as F, Window
+from pyspark.sql import DataFrame, SparkSession, functions as F
 from utils.generals import save_csv
 from data.dataset import get_dataset
-from .prior_analysis import feature_analysis, select_k
-from .stability import check_rf, perfil_clusters
-from .training import Segmenter, score, fit_segmenter
+from .evaluation import (
+    segment_sizes,
+    build_profile_input,
+    perfil_clusters,
+    check_rf,
+)
+from .scoring import score
+from .segmenter import Segmenter
+from .stability import stabilize_labels
+from .training import fit_segmenter
 
 
 def get_model(
@@ -29,6 +38,8 @@ def get_model(
     logger: logging.Logger,
 ) -> Segmenter:
     """
+    Train mode: explores and fits on the training set. Otherwise loads
+    the saved model from model_path.
     """
     if train_mode:
         logger.info("Train mode active.")
@@ -86,8 +97,19 @@ def _run_explore(
     config: Dict,
 ) -> None:
     """
+    Feature diagnostics and k selection on the training set.
     """
-    feature_analysis(df, n_depth_weeks, specs)
+    # Imported here so that scoring-only runs do not need pandas,
+    # sklearn or scipy.
+    from .exploration import feature_analysis, select_k
+
+    reports = feature_analysis(df, n_depth_weeks, specs)
+    reports["univariado"].to_csv("univariado.csv")
+    reports["bloques_degenerados"].to_csv("bloques_degenerados.csv")
+    reports["pares_correlados"].to_csv("pares_correlados.csv", index=False)
+    reports["corr_spearman"].to_csv("corr_spearman.csv")
+    reports["pca_bloques"].to_csv("pca_bloques.csv", index=False)
+    print(reports["ventil"])
 
     rows = []
     for r in select_k(
@@ -133,8 +155,9 @@ def run_infer(
     specs: Sequence,
 ) -> DataFrame:
     """
+    Scores df and stabilizes the segments across weeks.
     """
-    return _stabilize_labels(score(df, seg, specs))
+    return stabilize_labels(score(df, seg, specs))
 
 
 def evaluate_model(
@@ -143,78 +166,14 @@ def evaluate_model(
     df_rf: DataFrame,
     week: int,
 ) -> None:
-    tam = (
-        scored
-        .groupBy("week", "segment_estable")
-        .count()
-        .withColumn(
-            "pct",
-            F.col("count") / F.sum("count").over(Window.partitionBy("week"))
-        )
-        .groupBy("week")
-        .pivot("segment_estable")
-        .agg(F.first("pct"))
-        .orderBy("week")
-    )
-    save_csv(tam, f"tamanos_segment_estable.csv")
+    """
+    Writes the segment sizes per week, the segment profile of `week`
+    and the roll-forward by segment.
+    """
+    save_csv(segment_sizes(scored), "tamanos_segment_estable.csv")
 
-    perfil_in = (
-        df_score
-        .join(
-            scored
-            .select(
-                "cuadrilla_id",
-                "week",
-                "segment",
-                "segment_estable",
-            ),
-            on=["cuadrilla_id", "week"]
-        )
-        .withColumn(
-            "n_planes_resueltos",
-            F.col("n_CUMPLIDO_status_plan") + F.col("n_INCUMPLIDO_status_plan")
-        )
-    )
-
-    tabla = perfil_clusters(perfil_in, week=week)
-    save_csv(tabla, f"perfil.csv")
+    tabla = perfil_clusters(build_profile_input(df_score, scored), week=week)
+    save_csv(tabla, "perfil.csv")
 
     rf_info = check_rf(df_rf, scored)
-    save_csv(rf_info, f"rf.csv")
-
-
-def _stabilize_labels(df: DataFrame, confirm_weeks: int = 3) -> DataFrame:
-    """
-    """
-    w = Window.partitionBy("cuadrilla_id").orderBy("week")
-
-    lags = []
-    for i in range(1, confirm_weeks):
-        c = f"_lag{i}"
-        df = df.withColumn(c, F.lag("segment", i).over(w))
-        lags.append(c)
-
-    cond = F.lit(True)
-    for c in lags:
-        cond = cond & (F.col(c) == F.col("segment"))
-
-    return (
-        df
-        .withColumn(
-            "_conf",
-            F.when(
-                cond | (F.row_number().over(w) <= F.lit(confirm_weeks)),
-                F.col("segment")
-            )
-        )
-        .withColumn(
-            "segment_estable",
-            F.last("_conf", ignorenulls=True).over(
-                w.rowsBetween(
-                    Window.unboundedPreceding,
-                    Window.currentRow
-                )
-            )
-        )
-        .drop("_conf", *lags)
-    )
+    save_csv(rf_info, "rf.csv")

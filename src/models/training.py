@@ -1,341 +1,85 @@
 """
 training.py
 -----------
+Training set and fit. Everything the fit learns ends up inside a
+Segmenter.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
-import os
-import json
-import math
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
-from pyspark.ml import PipelineModel
-from pyspark.ml.clustering import KMeansModel
-from pyspark.sql import DataFrame, functions as F, types as T
-from .constants import ORIENTATION
-from .features import compute_priors, build_features, add_eligibility
-from .model_utils import (
+from typing import Dict, List, Optional, Sequence
+from pyspark.sql import DataFrame, functions as F, Window
+from .constants import ORIENTATION, SEED
+from .features import (
+    add_eligibility,
+    compute_priors,
+    build_features,
+    fit_caps,
+    apply_caps,
+)
+from .pipeline import (
+    select_blocks,
     flatten_blocks,
     block_scaling_vector,
-    assert_no_nulls,
-    disjoint_weeks,
-    add_cuadrilla_weights,
+    build_pipeline,
 )
-from .pipeline import build_pipeline
+from .segmenter import Segmenter
+from .stability import canonical_mapping
 
 
-def canonical_mapping(
-    scored: DataFrame,
-    k: int,
-    orientation: Dict[str, float],
-    previous: Optional[None],
-) -> Tuple[Dict[int, int], Dict[int, Dict[str, float]]]:
+def assert_no_nulls(df: DataFrame, features: Sequence[str]) -> None:
     """
+    Fails early if any of the given columns contain nulls.
+    This is a useful early check to fail fast rather than
+    have the training process fail later due to nulls.
     """
-    profiles = _cluster_profiles(scored, "prediction", orientation)
-
-    if previous is None:
-        sev = _severity(profiles, orientation)
-        order = sorted(sev, key=lambda i: sev[i])
-
-        return {pred: seg for seg, pred in enumerate(order)}, profiles
-
-    old = {s: p for s, p in previous.segment_profile.items() if s >= 0}
-    if len(old) != k:
+    row = (
+        df
+        .select([
+            F.sum(F.col(c).isNull().cast("int")).alias(c)
+            for c in features
+        ])
+        .collect()[0]
+        .asDict()
+    )
+    bad = {c: v for c, v in row.items() if v}
+    if bad:
         raise ValueError(
-            f"El modelo previo tiene k={len(old)} y el nuevo k={k}. Con distinto "
-            "k no hay continuidad de segmento posible: versiona y comunica el cambio."
+            f"Nulls before the preprocessing: {bad}."
         )
-    any_p = next(iter(profiles.values()))
-    cols = [
-        c
-        for c in orientation
-        if c in any_p and c in next(iter(old.values()))
-    ]
-
-    stats = {}
-    for c in cols:
-        vals = [profiles[i][c] for i in profiles] + [old[j][c] for j in old]
-        mu = sum(vals) / len(vals)
-        sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals)) or 1.0
-        stats[c] = (mu, sd)
-
-    preds, segs = sorted(profiles), sorted(old)
-    cost = [[
-        sum(
-            (
-                ((profiles[p][c] - stats[c][0]) / stats[c][1])
-                - ((old[s][c] - stats[c][0]) / stats[c][1])
-            ) ** 2 for c in cols
-        )
-        for s in segs
-    ] for p in preds]
-    assign = _hungarian(cost)
-
-    return {preds[i]: segs[assign[i]] for i in range(len(preds))}, profiles
 
 
-def _cluster_profiles(
-    df_scored: DataFrame,
-    pred_col: str,
-    orientation: Dict[str, float],
-) -> Dict[int, Dict[str, float]]:
+def disjoint_weeks(df: DataFrame, depth: int) -> List[int]:
     """
-    Computes the average feature profiles and record counts for
-    each cluster. This function groups the scored DataFrame by
-    the predicted cluster column, calculates the mean value for
-    a subset of features specified in the "orientation" dictionary,
-    and counts the size of each cluster. The aggregated results are
-    collected and structured into a native Python dictionary for
-    easy profiling.
-
-    Parameters
-    ----------
-    df_scored : DataFrame
-        PySpark DataFrame containing cluster predictions and the
-        feature columns to be aggregated.
-    pred_col : str
-        Name of the column containing the cluster assignments.
-    orientation : Dict[str, float]
-        Dictionary where keys are feature names and values are
-        weights that define the importance and directional impact
-        (positive or negative) of each feature on the final severity
-        score.
-
-    Returns
-    -------
-    Dict[int, Dict[str, float]]:
-        A nested dictionary where the top-level keys are cluster
-        IDs (integers). Each cluster maps to a dictionary containing
-        the average value of each feature (floats) and the total
-        record count under the key "_n".
+    Returns the list of pivot weeks.
     """
-    cols = [c for c in orientation if c in df_scored.columns]
-    rows = (
-        df_scored
-        .groupBy(pred_col)
-        .agg(
-            *[F.avg(F.col(c).cast("double")).alias(c) for c in cols],
-            F.count(F.lit(1)).alias("_n")
-        )
-        .collect()
+    weeks = sorted(
+        r[0] for r
+        in df.select("week").distinct().collect()
     )
-
-    profiles: Dict[int, Dict[str, float]] = {}
-    for r in rows:
-        d = {
-            c:
-            (float(r[c]) if r[c] is not None else 0.0)
-            for c in cols
-        }
-        d["_n"] = float(r["_n"])
-        profiles[int(r[pred_col])] = d
-
-    return profiles
+    return weeks[::-1][::depth][::-1]
 
 
-def _severity(
-    profiles: Dict[int, Dict[str, float]],
-    orientation: Dict[str, float],
-) -> Dict[int, float]:
+def add_cuadrilla_weights(df: DataFrame, weight_col: str) -> DataFrame:
     """
-    Calculates a weighted severity index for each cluster based
-    on standardized feature means.
+    Assigns a normalized weight to each row so that every cuadrilla
+    contributes equally.
 
-    This function standardizes the feature averages across all
-    clusters using standard scores (Z-scores) to bring all metrics
-    onto a uniform scale. It then applies a weight/direction factor
-    from the "orientation" dictionary to each standardized feature
-    and aggregates them into a final composite severity score for
-    each cluster.
-
-    Parameters
-    ----------
-    profiles : Dict[int, Dict[str, float]]
-        Nested dictionary containing the average feature profiles
-        for each cluster ID, typically generated by "_cluster_profiles".
-    orientation : Dict[str, float]
-        Dictionary where keys are feature names and values are
-        weights that define the importance and directional impact
-        (positive or negative) of each feature on the final severity
-        score.
-
-    Returns
-    -------
-    Dict[int, float]:
-        A dictionary mapping each cluster ID (int) to its calculated
-        composite severity score (float).
+    Each row receives a weight equal to 1/n, where n is the total
+    number of weeks available for that specific "cuadrilla_id".
+    Consequently, the sum of weights for any given cuadrilla always
+    equals 1.
     """
-
-    any_p = next(iter(profiles.values()))
-    cols = [c for c in orientation if c in any_p]
-    score = {i: 0.0 for i in profiles}
-
-    for c in cols:
-        vals = [profiles[i][c] for i in sorted(profiles)]
-        mu = sum(vals) / len(vals)
-        sd = math.sqrt(sum((v - mu) ** 2 for v in vals) / len(vals)) or 1.0
-        for i in profiles:
-            score[i] += orientation[c] * (profiles[i][c] - mu) / sd
-
-    return score
-
-
-def _hungarian(cost: List[List[float]]) -> List[int]:
-    """
-    Asignación de costo mínimo. Usa scipy si está; si no, greedy.
-    """
-    try:
-        from scipy.optimize import linear_sum_assignment
-        _, col = linear_sum_assignment(cost)
-        return list(col)
-
-    except Exception:
-        n = len(cost)
-        pairs = sorted(
-            (cost[i][j], i, j)
-            for i in range(n)
-            for j in range(len(cost[0]))
-        )
-        used_r, used_c, out = set(), set(), [-1] * n
-        for _, i, j in pairs:
-            if i not in used_r and j not in used_c:
-                out[i] = j
-                used_r.add(i)
-                used_c.add(j)
-
-        return out
-
-
-def add_centroid_distances(df: DataFrame, seg) -> DataFrame:
-    """
-    """
-    inv = {s: c for c, s in seg.cluster_to_segment.items()}
-    centers = seg.kmeans_model.clusterCenters()
-    ordered = [centers[inv[s]].tolist() for s in range(seg.k)]
-    sc = (
-        df.sparkSession.sparkContext
-        if hasattr(df, "sparkSession")
-        else df.sql_ctx.sparkSession.sparkContext
-    )
-    bc = sc.broadcast(ordered)
-
-    @F.udf(T.ArrayType(T.DoubleType()))
-    def _d(v):
-        if v is None:
-            return None
-        x = list(v)
-        return [
-            float(math.sqrt(sum((a - b) ** 2 for a, b in zip(x, c))))
-            for c in bc.value
-        ]
-
     return (
         df
-        .withColumn("_dist_all", _d(F.col("features")))
-        .withColumn("dist_own", F.col("_dist_all")[F.col("segment")])
-        .withColumn("dist_min", F.array_min(F.col("_dist_all")))
-        .drop("_dist_all")
+        .withColumn(
+            weight_col,
+            F.lit(1.0) / F.count(F.lit(1)).over(
+                Window.partitionBy("cuadrilla_id")
+            )
+        )
     )
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-@dataclass
-class Segmenter:
-    """
-    """
-    pipeline_model: PipelineModel
-    features: List[str]
-    block_of: Dict[str, str]
-    scaling_vec: List[float]
-    cluster_to_segment: Dict[int, int]
-    segment_profile: Dict[int, Dict[str, float]]
-    priors: Dict[str, float]
-    k: int
-    seed: int
-    train_weeks: List[int] = field(default_factory=list)
-    caps: Dict[str, Tuple[float, float]] = field(default_factory=dict)
-
-    @property
-    def kmeans_model(self) -> KMeansModel:
-        return self.pipeline_model.stages[-1]
-
-    def save(self, path: str) -> None:
-        self.pipeline_model.save(os.path.join(path, "pipeline"))
-        meta = {
-            "features"           : self.features,
-            "block_of"           : self.block_of,
-            "scaling_vec"        : self.scaling_vec,
-            "cluster_to_segment" : {
-                str(a): b
-                for a, b
-                in self.cluster_to_segment.items()
-            },
-            "segment_profile"    : {
-                str(a): b
-                for a, b
-                in self.segment_profile.items()
-            },
-            "priors"             : self.priors,
-            "k"                  : self.k,
-            "seed"               : self.seed,
-            "train_weeks"        : self.train_weeks,
-            "caps"               : self.caps,
-        }
-        os.makedirs(path, exist_ok=True)
-        with open(os.path.join(path, "meta.json"), "w") as fh:
-            json.dump(meta, fh, indent=2)
-
-    @classmethod
-    def load(cls, path: str) -> "Segmenter":
-        with open(os.path.join(path, "meta.json")) as fh:
-            m = json.load(fh)
-        return cls(
-            pipeline_model=PipelineModel.load(os.path.join(path, "pipeline")),
-            features=m["features"],
-            block_of=m["block_of"],
-            scaling_vec=m["scaling_vec"],
-            cluster_to_segment={int(a): int(b) for a, b in m["cluster_to_segment"].items()},
-            segment_profile={int(a): b for a, b in m["segment_profile"].items()},
-            priors=m["priors"],
-            k=m["k"],
-            seed=m["seed"],
-            train_weeks=m["train_weeks"],
-            caps={c: Tuple(v) for c, v in m.get("caps", {}).items()},
-        )
-def fit_caps(df, cols, lo=0.01, hi=0.99):
-    qs = df.approxQuantile(cols, [lo, hi], 0.001)
-    return {c: (q[0], q[1]) for c, q in zip(cols, qs)}
-
-def apply_caps(df, caps):
-    return df.select(*[
-        F.least(F.greatest(F.col(c), F.lit(caps[c][0])), F.lit(caps[c][1])).alias(c)
-        if c in caps else F.col(c)
-        for c in df.columns
-    ])
 
 def fit_segmenter(
     df: DataFrame,
@@ -349,9 +93,12 @@ def fit_segmenter(
     drop_cols: Sequence[str] = (),
 ) -> Segmenter:
     """
+    Fits the whole model in a single fit: sample, priors, features,
+    caps, pipeline and segment mapping. The object that is profiled
+    is the one that is returned.
     """
     # Set seeds.
-    seed = 261125
+    seed = SEED
 
     # Adding eligibility.
     df = add_eligibility(df)
@@ -380,11 +127,7 @@ def fit_segmenter(
     caps = fit_caps(feat_train, blocks["intensity"])
     feat_train = apply_caps(feat_train, caps)
 
-    blocks = {
-        b: [c for c in cols if c not in drop_cols]
-        for b, cols in blocks.items()
-    }
-    blocks = {b: cols for b, cols in blocks.items() if cols}   # bloques que quedaron vacíos
+    blocks = select_blocks(blocks, drop_cols)
 
     features, block_of = flatten_blocks(blocks)
     svec = block_scaling_vector(features, block_of, block_weights)
@@ -435,64 +178,3 @@ def fit_segmenter(
     feat_train.unpersist()
 
     return seg
-
-
-# ---------------------------------------------------------------------------
-# 8. Scoring
-# ---------------------------------------------------------------------------
-def score(
-    df: DataFrame,
-    seg: Segmenter,
-    specs: Sequence,
-) -> DataFrame:
-    """
-    """
-    # Create features.
-    feat, blocks = build_features(
-        df=df,
-        priors=seg.priors,
-        specs=specs,
-    )
-    feat = apply_caps(feat, seg.caps)
-
-    # Separate cuadrillas.
-    eligibles = feat.where(F.col("is_eligible"))
-    non_eligibles = (
-        feat
-        .where(~F.col("is_eligible"))
-        .withColumn("segment", F.lit(-1))
-    )
-
-    # Process eligibles: apply model.
-    mapping = F.create_map([
-        F.lit(x)
-        for kv in sorted(seg.cluster_to_segment.items())
-        for x in kv
-    ])
-    out = seg.pipeline_model.transform(eligibles)
-    out = out.withColumn("segment", mapping[F.col("prediction")])
-    out = add_centroid_distances(out, seg)
-
-    # Columns to use.
-    feat_cols = [c for cols in blocks.values() for c in cols]
-
-
-    keep = list(
-        dict
-        .fromkeys([
-            *df.columns,
-            *feat_cols,
-            *[s.out for s in specs if s.out not in feat_cols],
-            *[
-                "has_features",
-                "is_eligible",
-                "segment",
-            ]
-        ])
-    )
-
-    # Select.
-    out = out.select(*keep, "dist_own", "dist_min", "prediction")
-    non_eligibles = non_eligibles.select(*keep)
-
-    return out.unionByName(non_eligibles, allowMissingColumns=True)

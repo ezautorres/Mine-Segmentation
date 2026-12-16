@@ -1,11 +1,14 @@
 """
 pipeline.py
 -----------
+Clustering space: which features enter the model, how much each block
+weighs and the Spark ML pipeline that is fitted on them.
 
 Author : Ezau Faridh Torres Torres.
 Date   : September 2026.
 """
-from typing import Optional, Sequence
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
 from pyspark.ml import Pipeline
 from pyspark.ml.clustering import KMeans
 from pyspark.ml.linalg import Vectors
@@ -14,13 +17,64 @@ from pyspark.ml.feature import (
     StandardScaler,
     VectorAssembler,
 )
+from .constants import SEED
+
+
+def select_blocks(
+    blocks: Dict[str, List[str]],
+    drop_cols: Sequence[str] = (),
+) -> Dict[str, List[str]]:
+    """
+    Removes drop_cols from every block and discards the blocks that
+    end up empty.
+    """
+    blocks = {
+        b: [c for c in cols if c not in drop_cols]
+        for b, cols in blocks.items()
+    }
+    return {b: cols for b, cols in blocks.items() if cols}
+
+
+def flatten_blocks(
+    blocks: Dict[str, List[str]],
+) -> Tuple[List[str], Dict[str, str]]:
+    """
+    Flatten a dict mapping block names to lists of features.
+    """
+    feats = []
+    block_of = {}
+    for b in sorted(blocks):
+        for c in blocks[b]:
+            feats.append(c)
+            block_of[c] = b
+
+    return feats, block_of
+
+
+def block_scaling_vector(
+    features: Sequence[str],
+    block_of: Dict[str, str],
+    block_weights: Optional[Dict[str, float]] = None,
+) -> List[float]:
+    """
+    Calculates a scaling vector for the given features and their
+    blocks. If no block_weights are given, unit weights are assumed.
+    """
+    sizes = {}
+    for f in features:
+        sizes[block_of[f]] = sizes.get(block_of[f], 0) + 1
+    w = block_weights or {}
+    return [
+        math.sqrt(w.get(block_of[f], 1.0) / sizes[block_of[f]])
+        for f in features
+    ]
 
 
 def build_pipeline(
     features: Sequence[str],
     scaling_vec: Sequence[float],
     k: int,
-    seed: int = 261125,
+    seed: int = SEED,
     weight_col: Optional[str] = None,
     max_iter: int = 300,
     tol: float = 1e-6,
@@ -67,7 +121,7 @@ def build_pipeline(
         .setInitMode(init_mode)
         .setDistanceMeasure("euclidean")
     )
-    
+
     if init_mode == "k-means||":
         km = km.setInitSteps(init_steps)
     if weight_col:

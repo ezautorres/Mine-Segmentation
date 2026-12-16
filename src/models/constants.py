@@ -1,49 +1,33 @@
 """
 constants.py
 ------------
+Model settings. The ABT catalogs (products, colors, buckets, plan
+status, etc.) are imported from data/constants.py so that data and
+models share a single definition of the column names.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 from typing import List, Dict, Tuple
-
-SEGMS         : List[int] = [1, 3]
-DELAY_BUCKETS : List[str] = ["0", "1", "2", "3", "4_6", "7_9"]
-SEGM_G        : List[str] = ["G1", "G2", "G3", "G4"]
-BH            : List[int] = [1, 2, 3, 4]
-VENTIL        : List[int] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-    12, 13, 14, 15, 16, 17, 18, 19, 20
-]
-VENTIL_GROUPS : Dict[str, List[int]] = {
-    "01_05" : [v for v in VENTIL if 1  <= int(v) <= 5],
-    "06_10" : [v for v in VENTIL if 6  <= int(v) <= 10],
-    "11_15" : [v for v in VENTIL if 11 <= int(v) <= 15],
-    "16_20" : [v for v in VENTIL if 16 <= int(v) <= 20],
-}
-PRODUCTS      : List[str] = [
-    "CONECTIVIDAD",
-    "HOGAR",
-    "MOVILIDAD",
-    "EFECTIVO",
-    "OTROS",
-]
-PRODUCTS_EXTENDED : List[str] = PRODUCTS + ["TAZ"]
-RISK_LEVELS       : List[int] = [1, 2, 3]
-COLORS            : List[str] = ["GREEN", "YELLOW", "RED"]
-STATUS_RULES      : List[Tuple] = [
-    # fiidtipoplan, fienviadotbco
-    ((1, 11), 1, "VIGENTE"),     # ACTIVO_VIGENTE.
-    ((1, 11), 2, "CUMPLIDO"),    # CUMPLIDO.
-    ((1, 11), 3, "INCUMPLIDO"),  # INCUMPLIDO.
-    ((1, 11), 4, "INCUMPLIDO"),  # CANCELADO.
-    ((6,   ), 3, "VIGENTE"),     # REESTRUCTURADO_VIGENTE.
-    ((6,   ), 4, "INCUMPLIDO"),  # CANCELADO.
-    ((6,   ), 5, "INCUMPLIDO"),  # INCUMPLIDO.
-]
-STATUS_RULES_LABELS  : List[str] = list(
-    dict.fromkeys(r[2] for r in STATUS_RULES)
+from data.constants import (
+    SEGMS,
+    DELAY_BUCKETS,
+    SEGM_G,
+    BH,
+    VENTIL_GROUPS,
+    PRODUCTS,
+    PRODUCTS_EXTENDED,
+    RISK_LEVELS,
+    COLORS,
+    STATUS_RULES_LABELS,
 )
+
+#! Fit and score.
+SEED          : int   = 261125  # Seed of the final k-means.
+SHRINK_M      : float = 20.0    # Pseudo-counts of the shrunk rates.
+CONFIRM_WEEKS : int   = 3       # Weeks in a new segment before moving.
+
+#! Compositions.
 OUTS_CAP_BALANCE_MIX : List[str] = [
     f"pct_outs_cap_balance_{p}"
     for p in PRODUCTS_EXTENDED
@@ -57,6 +41,8 @@ RATIOS : Dict[str, Tuple[str, str]] = {
         for p in PRODUCTS_EXTENDED
     },
 }
+
+#! Segment profile (evaluation.perfil_clusters).
 POSTERIOR_METRICS : List[Tuple] = [
 
     # General.
@@ -169,6 +155,8 @@ POSTERIOR_METRICS : List[Tuple] = [
     )
     for v in VENTIL_GROUPS
 ]
+
+#! Cluster ordering (stability.canonical_mapping).
 ORIENTATION: Dict[str, float] = {
     "pct_RED_clients"              : -1.0,
     "pct_YELLOW_clients"           : +0.5,

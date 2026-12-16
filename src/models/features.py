@@ -1,17 +1,20 @@
 """
 features.py
 -----------
+Features shared by fit and score. The statistics are learned only on
+the training set (compute_priors, fit_caps) and applied frozen on both
+paths (build_features, apply_caps).
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import math
 import operator
-from dataclasses import dataclass
 from functools import reduce
 from typing import Dict, List, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Column
-from .constants import *
+from .constants import OUTS_CAP_BALANCE_MIX, RATIOS, SHRINK_M
+from .specs import ShrinkSpec
 
 
 def add_eligibility(df: DataFrame) -> DataFrame:
@@ -27,143 +30,6 @@ def add_eligibility(df: DataFrame) -> DataFrame:
             & (F.coalesce(F.col("n_plans"), F.lit(0)) > 0)
         )
     )
-
-
-@dataclass(frozen=True)
-class ShrinkSpec:
-    """
-    Conditional ratios from counts y encogida contra un prior.
-    """
-    out   : str
-    num   : str
-    den   : str
-    block : str
-
-
-def default_shrink_specs() -> Sequence[ShrinkSpec]:
-    """
-    All the conditional ratios.
-    """
-    specs: Sequence[ShrinkSpec] = []
-
-    #! CLASIFICACTEU.
-    specs += [ #? Segm clients.
-        ShrinkSpec(
-            f"rt_segm_{s}_clients",
-            f"n_segm_{s}_clients",
-            "n_total_clients",
-            "segm_clients_MIX",
-        )
-        for s in SEGMS
-    ]
-    specs += [ #? Bucket clients.
-        ShrinkSpec(
-            f"rt_bucket_{b}_clients",
-            f"n_bucket_{b}_clients",
-            "n_total_clients",
-            "bucket_clients_MIX",
-        )
-        for b in DELAY_BUCKETS
-    ]
-
-    #! BEHAVIOR.
-    specs += [ #? G's.
-        ShrinkSpec(
-            f"rt_{g}_clients",
-            f"n_{g}_clients",
-            "n_clients_with_g",
-            "clients_G_MIX",
-        )
-        for g in SEGM_G
-    ]
-    specs += [ #? Clients with finished orders.
-        ShrinkSpec(
-            "rt_clients_with_finished_orders",
-            "n_clients_with_finished_orders",
-            "n_total_clients",
-            "intensity",
-        ),
-    ]
-    specs += [ #? Behavior score.
-        ShrinkSpec(
-            f"rt_BH_{m}_clients",
-            f"n_BH_{m}_clients",
-            "n_clients_with_bh_mark",
-            "BH_clients_MIX",
-        )
-        for m in BH
-    ]
-
-    #! SALDO EN RIESGO.
-    specs += [ #? Ventil.
-        ShrinkSpec(
-            f"rt_{v}_ventil_clients",
-            f"n_{v}_ventil_clients",
-            "n_clients_with_ventil",
-            "ventil_clients_MIX",
-        )
-        for v in VENTIL_GROUPS
-    ]
-
-    #! CRE_HISTORICA.
-    specs += [ #? Clients with current orders.
-        ShrinkSpec(
-            "rt_clients_with_current_orders",
-            "n_clients_with_current_orders",
-            "n_total_clients",
-            "intensity",
-        ),
-    ]
-
-    #! ORIGINACION.
-    specs += [ #? Client color.
-        ShrinkSpec(
-            f"rt_{c}_clients",
-            f"n_{c}_clients",
-            "n_clients_with_color",
-            "clients_color_MIX"
-        )
-        for c in COLORS
-    ]
-    specs += [ #? Client risk.
-        ShrinkSpec(
-            f"rt_risk_{r}_clients",
-            f"n_risk_{r}_clients",
-            "n_clients_with_risk",
-            "clients_risk_MIX"
-        )
-        for r in RISK_LEVELS
-    ]
-    specs += [ #? Digital reqs.
-        ShrinkSpec(
-            "rt_digital",
-            "n_digital_reqs",
-            "n_reqs",
-            "intensity",
-        ),
-    ]
-    specs += [ #? # Products.
-        ShrinkSpec(
-            f"rt_{p}_reqs",
-            f"n_{p}_reqs",
-            "n_reqs",
-            "products_MIX"
-        )
-        for p in PRODUCTS
-    ]
-
-    #! TAREGCONVCU.
-    specs += [ #? Status plan.
-        ShrinkSpec(
-            f"rt_{s}_status_plan",
-            f"n_{s}_status_plan",
-            "n_plans",
-            "status_plans_MIX",
-        )
-        for s in STATUS_RULES_LABELS
-    ]
-
-    return specs
 
 
 def compute_priors(
@@ -248,15 +114,17 @@ def build_features(
     df: DataFrame,
     priors: Dict[str, float],
     specs: Sequence[ShrinkSpec],
-    m: float = 20.0,
+    m: float = SHRINK_M,
 ) -> Tuple[DataFrame, Dict[str, List[str]]]:
     """
-    Description.
+    Builds the model features: weekly deflation, intensities, shrunk
+    rates and ILR coordinates. Fit and score call it with the same
+    arguments. Expects the output of add_eligibility.
 
     Parameters
     ----------
     df :  DataFrame
-        Training PySpark DataFrame.
+        Training or scoring PySpark DataFrame.
     priors : Dict[str, float]
         Freezed dictionary mapping the variables to their calculated
         ratio priors.
@@ -267,9 +135,14 @@ def build_features(
         Shrinkage pseudo-counts. m means that a group requires ~m
         requests for a product in order for its observed rate to
         carry more weight than the prior.
+
+    Returns
+    -------
+    Tuple[DataFrame, Dict[str, List[str]]]
+        The DataFrame with the new columns and the features of each
+        block.
     """
-    # Adding eligibility.
-    df = add_eligibility(df)
+    # Weekly deflation.
     df = _deflate_by_week(df)
 
     # Preprosing some columns.
@@ -401,6 +274,33 @@ def build_features(
         blocks[block] = cols
 
     return df, blocks
+
+
+def fit_caps(
+    df: DataFrame,
+    cols: Sequence[str],
+    lo: float = 0.01,
+    hi: float = 0.99,
+) -> Dict[str, Tuple[float, float]]:
+    """
+    Learns the [lo, hi] quantiles of each column on the training set.
+    """
+    qs = df.approxQuantile(cols, [lo, hi], 0.001)
+    return {c: (q[0], q[1]) for c, q in zip(cols, qs)}
+
+
+def apply_caps(
+    df: DataFrame,
+    caps: Dict[str, Tuple[float, float]],
+) -> DataFrame:
+    """
+    Clips each capped column to its frozen [lo, hi] range.
+    """
+    return df.select(*[
+        F.least(F.greatest(F.col(c), F.lit(caps[c][0])), F.lit(caps[c][1])).alias(c)
+        if c in caps else F.col(c)
+        for c in df.columns
+    ])
 
 
 def _deflate_by_week(

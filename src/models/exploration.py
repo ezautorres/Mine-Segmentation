@@ -1,6 +1,10 @@
 """
-prior_analysis.py
------------------
+exploration.py
+--------------
+Analysis before training: feature diagnostics (feature_analysis) and
+choice of k (select_k). Only used in train mode; model.py imports it
+inside _run_explore so that scoring runs do not need pandas, sklearn
+or scipy.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
@@ -15,13 +19,13 @@ from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 from typing import Sequence, Optional, Dict, List
 from .features import add_eligibility, compute_priors, build_features
-from .model_utils import (
-    assert_no_nulls,
-    disjoint_weeks,
+from .pipeline import (
+    build_pipeline,
+    select_blocks,
     flatten_blocks,
     block_scaling_vector,
 )
-from .pipeline import build_pipeline
+from .training import assert_no_nulls, disjoint_weeks
 
 
 def prepare_train(
@@ -38,11 +42,7 @@ def prepare_train(
     priors = compute_priors(raw, specs)
     train, blocks = build_features(raw, priors, specs)
 
-    blocks = {
-        b: [c for c in cols if c not in drop_cols]
-        for b, cols in blocks.items()
-    }
-    blocks = {b: cols for b, cols in blocks.items() if cols}
+    blocks = select_blocks(blocks, drop_cols)
 
     features, block_of = flatten_blocks(blocks)
     svec = block_scaling_vector(features, block_of, block_weights)
@@ -57,7 +57,11 @@ def feature_analysis(
     frac: float = 0.3,
     umbral_rho: float = 0.8,
     seed: int = 42,
-) -> None:
+) -> Dict[str, pd.DataFrame]:
+    """
+    Diagnostics of the training features on a sample of the disjoint
+    weeks. Returns the tables; model.py decides where to write them.
+    """
     SparkSession.builder.getOrCreate().conf.set("spark.sql.codegen.wholeStage", "false")
     train, features, block_of, _, priors = prepare_train(
         df=df,
@@ -145,22 +149,26 @@ def feature_analysis(
         .DataFrame(pca_rows)
         .sort_values("n_cols", ascending=False)
     )
-    uni.to_csv("univariado.csv")
-    degen.to_csv("bloques_degenerados.csv")
-    pares.to_csv("pares_correlados.csv", index=False)
-    corr.to_csv("corr_spearman.csv")
-    pca_bloques.to_csv("pca_bloques.csv", index=False)
 
     v = [s for s in specs if s.block == "ventil_clients_MIX"]
     raw = train.select([s.num for s in v] + ["n_total_clients"]).toPandas()
-    print(pd.DataFrame(
+    ventil = pd.DataFrame(
         {
             "share_total": raw[
                 [s.num for s in v]
             ].sum() / raw["n_total_clients"].sum(),
             "pct_filas_cero": (raw[[s.num for s in v]] == 0).mean(),
         }
-    ).sort_values("share_total"))
+    ).sort_values("share_total")
+
+    return {
+        "univariado": uni,
+        "bloques_degenerados": degen,
+        "pares_correlados": pares,
+        "corr_spearman": corr,
+        "pca_bloques": pca_bloques,
+        "ventil": ventil,
+    }
 
 
 def select_k(
@@ -172,6 +180,8 @@ def select_k(
     drop_cols: Sequence[str] = ()
 ) -> List[Dict[str, float]]:
     """
+    Silhouette and labeling stability (ARI between seeds) for each k,
+    on the disjoint weeks.
     """
     # Set seeds.
     seeds = (1, 2, 3, 4, 5)

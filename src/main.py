@@ -13,7 +13,7 @@ from utils.spark_utils import SparkManager, register_udf, save_table
 from utils.config import LoggerFactory, load_params
 from data.dataset import get_dataset
 from models.model import get_model, run_infer, evaluate_model
-from models.features import default_shrink_specs
+from models.specs import default_shrink_specs
 SHRINK_SPECS = default_shrink_specs()
 
 # Load parameters.
