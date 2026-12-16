@@ -7,7 +7,8 @@ Segmenter.
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
-from typing import Dict, List, Optional, Sequence
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Window
 from .constants import ORIENTATION, SEED
 from .features import (
@@ -18,12 +19,14 @@ from .features import (
     apply_caps,
 )
 from .pipeline import (
+    validate_block_weights,
     select_blocks,
     flatten_blocks,
     block_scaling_vector,
     build_pipeline,
 )
 from .segmenter import Segmenter
+from .specs import ShrinkSpec
 from .stability import canonical_mapping
 
 
@@ -81,11 +84,103 @@ def add_cuadrilla_weights(df: DataFrame, weight_col: str) -> DataFrame:
     )
 
 
+@dataclass
+class TrainingSet:
+    """
+    Training sample with its features built, plus what was learned
+    from it.
+    """
+    df: DataFrame
+    features: List[str]
+    block_of: Dict[str, str]
+    scaling_vec: List[float]
+    priors: Dict[str, float]
+    caps: Dict[str, Tuple[float, float]]
+    weeks: List[int]
+    weight_col: Optional[str]
+
+
+def prepare_training_set(
+    df: DataFrame,
+    n_depth_weeks: int,
+    specs: Sequence[ShrinkSpec],
+    disjoint_sampling: bool = False,
+    block_weights: Optional[Dict[str, float]] = None,
+    drop_cols: Sequence[str] = (),
+    use_caps: bool = True,
+) -> TrainingSet:
+    """
+    Builds the training set: eligibility, sample weeks, priors on the
+    eligible sample, features, caps, feature space and weights.
+    fit_segmenter, select_k and feature_analysis all use it.
+
+    Parameters
+    ----------
+    disjoint_sampling : bool
+        True keeps only non-overlapping pivot weeks and does not weight
+        the rows. False keeps every week and gives each cuadrilla a
+        total weight of 1 (column "w").
+    use_caps : bool
+        Learns the 1%-99% caps of the intensity block and applies them.
+        fit_segmenter uses True; select_k and feature_analysis use False.
+    """
+    # Adding eligibility.
+    df = add_eligibility(df)
+
+    # Sample weeks and eligible rows.
+    if disjoint_sampling:
+        weeks = disjoint_weeks(df, n_depth_weeks)
+        raw = df.where(F.col("week").isin(weeks) & F.col("is_eligible"))
+    else:
+        weeks = sorted(
+            r[0] for r
+            in df.select("week").distinct().collect()
+        )
+        raw = df.where(F.col("is_eligible"))
+
+    # Priors and features.
+    priors = compute_priors(raw, specs)
+    feat, blocks = build_features(
+        df=raw,
+        priors=priors,
+        specs=specs,
+    )
+
+    # Caps.
+    caps: Dict[str, Tuple[float, float]] = {}
+    if use_caps:
+        caps = fit_caps(feat, blocks["intensity"])
+        feat = apply_caps(feat, caps)
+
+    # Feature space.
+    validate_block_weights(blocks, block_weights)
+    blocks = select_blocks(blocks, drop_cols)
+    features, block_of = flatten_blocks(blocks)
+    svec = block_scaling_vector(features, block_of, block_weights)
+
+    # Weights.
+    weight_col = None
+    if not disjoint_sampling:
+        weight_col = "w"
+        feat = add_cuadrilla_weights(feat, weight_col)
+
+    return TrainingSet(
+        df=feat,
+        features=features,
+        block_of=block_of,
+        scaling_vec=svec,
+        priors=priors,
+        caps=caps,
+        weeks=weeks,
+        weight_col=weight_col,
+    )
+
+
 def fit_segmenter(
     df: DataFrame,
     k: int,
     n_depth_weeks: int,
-    specs: Sequence,
+    specs: Sequence[ShrinkSpec],
     disjoint_sampling: bool = False,
     block_weights: Optional[Dict[str, float]] = None,
     previous: Optional[Segmenter] = None,
@@ -93,64 +188,36 @@ def fit_segmenter(
     drop_cols: Sequence[str] = (),
 ) -> Segmenter:
     """
-    Fits the whole model in a single fit: sample, priors, features,
-    caps, pipeline and segment mapping. The object that is profiled
-    is the one that is returned.
+    Fits the whole model in a single fit: training set, pipeline and
+    segment mapping. The object that is profiled is the one that is
+    returned.
     """
     # Set seeds.
     seed = SEED
 
-    # Adding eligibility.
-    df = add_eligibility(df)
-
-    # Create training set.
-    if disjoint_sampling:
-        weeks = disjoint_weeks(df, n_depth_weeks)
-        raw_train = df.where(F.col("week").isin(weeks))
-    else:
-        weeks = sorted(
-            r[0] for r
-            in df.select("week").distinct().collect()
-        )
-        raw_train = df
-
-    # Select eligible set.
-    raw_train = raw_train.where(F.col("is_eligible"))
-    priors = compute_priors(raw_train, specs)
-
-    # Construye todo.
-    feat_train, blocks = build_features(
-        df=raw_train,
-        priors=priors,
+    # Training set.
+    ts = prepare_training_set(
+        df=df,
+        n_depth_weeks=n_depth_weeks,
         specs=specs,
+        disjoint_sampling=disjoint_sampling,
+        block_weights=block_weights,
+        drop_cols=drop_cols,
     )
-    caps = fit_caps(feat_train, blocks["intensity"])
-    feat_train = apply_caps(feat_train, caps)
-
-    blocks = select_blocks(blocks, drop_cols)
-
-    features, block_of = flatten_blocks(blocks)
-    svec = block_scaling_vector(features, block_of, block_weights)
-
-    weight_col = None
-    if not disjoint_sampling:
-        weight_col = "w"
-        feat_train = add_cuadrilla_weights(feat_train, weight_col)
-
-    assert_no_nulls(feat_train, features)
+    assert_no_nulls(ts.df, ts.features)
 
     feat_train = (
-        feat_train
+        ts.df
         .repartition(200, "cuadrilla_id")
         .sortWithinPartitions("cuadrilla_id", "week")
         .cache()
     )
     model = build_pipeline(
-        features=features,
-        scaling_vec=svec,
+        features=ts.features,
+        scaling_vec=ts.scaling_vec,
         k=k,
         seed=seed,
-        weight_col=weight_col
+        weight_col=ts.weight_col
     ).fit(feat_train)
 
     scored = model.transform(feat_train)
@@ -164,16 +231,16 @@ def fit_segmenter(
 
     seg = Segmenter(
         pipeline_model=model,
-        features=features,
-        block_of=block_of,
-        scaling_vec=svec,
+        features=ts.features,
+        block_of=ts.block_of,
+        scaling_vec=ts.scaling_vec,
         cluster_to_segment=mapping,
         segment_profile=segment_profile,
-        priors=priors,
+        priors=ts.priors,
         k=k,
         seed=seed,
-        train_weeks=weeks,
-        caps=caps,
+        train_weeks=ts.weeks,
+        caps=ts.caps,
     )
     feat_train.unpersist()
 

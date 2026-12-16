@@ -18,36 +18,8 @@ from pyspark.ml.evaluation import ClusteringEvaluator
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 from typing import Sequence, Optional, Dict, List
-from .features import add_eligibility, compute_priors, build_features
-from .pipeline import (
-    build_pipeline,
-    select_blocks,
-    flatten_blocks,
-    block_scaling_vector,
-)
-from .training import assert_no_nulls, disjoint_weeks
-
-
-def prepare_train(
-    df: DataFrame,
-    n_depth_weeks: int,
-    specs: Sequence,
-    block_weights: Optional[Dict[str, float]] = None,
-    drop_cols: Sequence[str] = [],
-):
-    df = add_eligibility(df)
-    weeks = disjoint_weeks(df, n_depth_weeks)
-    raw = df.where(F.col("week").isin(weeks) & F.col("is_eligible"))
-
-    priors = compute_priors(raw, specs)
-    train, blocks = build_features(raw, priors, specs)
-
-    blocks = select_blocks(blocks, drop_cols)
-
-    features, block_of = flatten_blocks(blocks)
-    svec = block_scaling_vector(features, block_of, block_weights)
-
-    return train, features, block_of, svec, priors
+from .pipeline import build_pipeline
+from .training import assert_no_nulls, prepare_training_set
 
 
 def feature_analysis(
@@ -63,11 +35,14 @@ def feature_analysis(
     weeks. Returns the tables; model.py decides where to write them.
     """
     SparkSession.builder.getOrCreate().conf.set("spark.sql.codegen.wholeStage", "false")
-    train, features, block_of, _, priors = prepare_train(
+    ts = prepare_training_set(
         df=df,
         n_depth_weeks=n_depth_weeks,
         specs=specs,
+        disjoint_sampling=True,
+        use_caps=False,
     )
+    train, features, block_of, priors = ts.df, ts.features, ts.block_of, ts.priors
     pdf = (
         train
         .select(features)
@@ -186,15 +161,18 @@ def select_k(
     # Set seeds.
     seeds = (1, 2, 3, 4, 5)
 
-    train, features, block_of, svec, _ = prepare_train(
-        df,
-        n_depth_weeks,
-        specs,
-        block_weights,
-        drop_cols
+    ts = prepare_training_set(
+        df=df,
+        n_depth_weeks=n_depth_weeks,
+        specs=specs,
+        disjoint_sampling=True,
+        block_weights=block_weights,
+        drop_cols=drop_cols,
+        use_caps=False,
     )
+    features, svec = ts.features, ts.scaling_vec
 
-    train = train.cache()
+    train = ts.df.cache()
     assert_no_nulls(train, features)
     n = train.count()
 

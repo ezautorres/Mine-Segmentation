@@ -20,6 +20,23 @@ from pyspark.ml.feature import (
 from .constants import SEED
 
 
+def validate_block_weights(
+    blocks: Dict[str, List[str]],
+    block_weights: Optional[Dict[str, float]],
+) -> None:
+    """
+    Fails if block_weights names a block that build_features does not
+    produce. Without this check a misspelled block keeps weight 1.0
+    without any warning.
+    """
+    unknown = sorted(set(block_weights or {}) - set(blocks))
+    if unknown:
+        raise ValueError(
+            f"block_weights tiene bloques que no existen: {unknown}. "
+            f"Bloques disponibles: {sorted(blocks)}."
+        )
+
+
 def select_blocks(
     blocks: Dict[str, List[str]],
     drop_cols: Sequence[str] = (),
