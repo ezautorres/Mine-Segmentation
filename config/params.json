@@ -9,11 +9,7 @@
     "n_clusters"       : 5,
     "model_path"       : "/trained",
     "CONFIG": {
-        "block_weights": {
-            "clients_color_MIX" : 0.0,
-            "clients_risk_MIX"  : 0.0,
-            "status_plans_MIX"  : 0.0
-        },
+        "block_weights": {},
         "drop_cols": []
     }
 }
