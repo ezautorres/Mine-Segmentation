@@ -96,7 +96,7 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
         # Applying model.
         logger.info("Running model.")
-        scored = run_infer(df_score, seg, SHRINK_SPECS)
+        scored = run_infer(df_score, seg)
 
         logger.info("Evaluating model.")
         df_rf = spark.table(f"{tbl_dataset}_rf")

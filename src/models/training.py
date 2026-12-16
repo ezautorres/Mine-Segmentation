@@ -10,7 +10,7 @@ Date   : December 2026.
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Window
-from .constants import ORIENTATION, SEED
+from .constants import ORIENTATION, SEED, SHRINK_M
 from .features import (
     add_eligibility,
     compute_priors,
@@ -108,6 +108,7 @@ def prepare_training_set(
     block_weights: Optional[Dict[str, float]] = None,
     drop_cols: Sequence[str] = (),
     use_caps: bool = True,
+    shrink_m: float = SHRINK_M,
 ) -> TrainingSet:
     """
     Builds the training set: eligibility, sample weeks, priors on the
@@ -144,6 +145,7 @@ def prepare_training_set(
         df=raw,
         priors=priors,
         specs=specs,
+        m=shrink_m,
     )
 
     # Caps.
@@ -186,6 +188,7 @@ def fit_segmenter(
     previous: Optional[Segmenter] = None,
     orientation: Dict[str, float] = ORIENTATION,
     drop_cols: Sequence[str] = (),
+    shrink_m: float = SHRINK_M,
 ) -> Segmenter:
     """
     Fits the whole model in a single fit: training set, pipeline and
@@ -203,6 +206,7 @@ def fit_segmenter(
         disjoint_sampling=disjoint_sampling,
         block_weights=block_weights,
         drop_cols=drop_cols,
+        shrink_m=shrink_m,
     )
     assert_no_nulls(ts.df, ts.features)
 
@@ -237,6 +241,8 @@ def fit_segmenter(
         cluster_to_segment=mapping,
         segment_profile=segment_profile,
         priors=ts.priors,
+        specs=list(specs),
+        shrink_m=shrink_m,
         k=k,
         seed=seed,
         train_weeks=ts.weeks,

@@ -152,12 +152,11 @@ def _run_train(
 def run_infer(
     df: DataFrame,
     seg: Segmenter,
-    specs: Sequence,
 ) -> DataFrame:
     """
     Scores df and stabilizes the segments across weeks.
     """
-    return stabilize_labels(score(df, seg, specs))
+    return stabilize_labels(score(df, seg))
 
 
 def evaluate_model(

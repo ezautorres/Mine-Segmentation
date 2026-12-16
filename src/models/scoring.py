@@ -8,7 +8,6 @@ Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import math
-from typing import Sequence
 from pyspark.sql import DataFrame, functions as F, types as T
 from .features import add_eligibility, build_features, apply_caps
 from .segmenter import Segmenter
@@ -17,18 +16,21 @@ from .segmenter import Segmenter
 def score(
     df: DataFrame,
     seg: Segmenter,
-    specs: Sequence,
 ) -> DataFrame:
     """
     Assigns a segment to every (cuadrilla_id, week). Eligible rows go
     through the model; the rest get segment -1. Both are returned
-    together so that no combination is missing.
+    together so that no combination is missing. The features are built
+    with the specs, priors, shrinkage and caps frozen in seg.
     """
+    specs = seg.specs
+
     # Create features.
     feat, blocks = build_features(
         df=add_eligibility(df),
         priors=seg.priors,
         specs=specs,
+        m=seg.shrink_m,
     )
     feat = apply_caps(feat, seg.caps)
 
