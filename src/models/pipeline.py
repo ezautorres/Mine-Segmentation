@@ -1,11 +1,11 @@
 """
 pipeline.py
 -----------
-Clustering space: which features enter the model, how much each block
-weighs and the Spark ML pipeline that is fitted on them.
+Clustering space: which features enter the model, how much each
+block weighs and the Spark ML pipeline that is fitted on them.
 
 Author : Ezau Faridh Torres Torres.
-Date   : September 2026.
+Date   : December 2026.
 """
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -20,30 +20,13 @@ from pyspark.ml.feature import (
 from .constants import SEED
 
 
-def validate_block_weights(
-    blocks: Dict[str, List[str]],
-    block_weights: Optional[Dict[str, float]],
-) -> None:
-    """
-    Fails if block_weights names a block that build_features does not
-    produce. Without this check a misspelled block keeps weight 1.0
-    without any warning.
-    """
-    unknown = sorted(set(block_weights or {}) - set(blocks))
-    if unknown:
-        raise ValueError(
-            f"block_weights tiene bloques que no existen: {unknown}. "
-            f"Bloques disponibles: {sorted(blocks)}."
-        )
-
-
 def select_blocks(
     blocks: Dict[str, List[str]],
     drop_cols: Sequence[str] = (),
 ) -> Dict[str, List[str]]:
     """
-    Removes drop_cols from every block and discards the blocks that
-    end up empty.
+    Removes drop_cols from every block and discards the
+    blocks that end up empty.
     """
     blocks = {
         b: [c for c in cols if c not in drop_cols]
@@ -74,8 +57,9 @@ def block_scaling_vector(
     block_weights: Optional[Dict[str, float]] = None,
 ) -> List[float]:
     """
-    Calculates a scaling vector for the given features and their
-    blocks. If no block_weights are given, unit weights are assumed.
+    Calculates a scaling vector for the given features and
+    their blocks. If no block_weights are given, unit
+    weights are assumed.
     """
     sizes = {}
     for f in features:
@@ -90,7 +74,7 @@ def block_scaling_vector(
 def build_pipeline(
     features: Sequence[str],
     scaling_vec: Sequence[float],
-    k: int,
+    n_clusters: int,
     seed: int = SEED,
     weight_col: Optional[str] = None,
     max_iter: int = 300,
@@ -129,7 +113,7 @@ def build_pipeline(
     ]
     km = (
         KMeans()
-        .setK(k)
+        .setK(n_clusters)
         .setSeed(seed)
         .setFeaturesCol("features")
         .setPredictionCol("prediction")

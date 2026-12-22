@@ -2,15 +2,17 @@
 stability.py
 ------------
 Label stability. Between re-estimations, canonical_mapping ties each
-segment number to a cluster profile. Between weeks, stabilize_labels
-only moves a cuadrilla after confirm_weeks consecutive weeks in its
-new segment.
+segment number to a cluster profile. Between weeks, a cuadrilla only
+moves after confirm_weeks consecutive weeks in its new segment:
+stabilize_labels applies the rule to a table with many weeks
+(evaluation) and stabilize_week to a single new week from the labels
+already published (weekly production run). Both give the same result.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Sequence
 from pyspark.sql import DataFrame, functions as F, Window
 from .constants import CONFIRM_WEEKS
 from .segmenter import Segmenter
@@ -18,7 +20,7 @@ from .segmenter import Segmenter
 
 def canonical_mapping(
     scored: DataFrame,
-    k: int,
+    n_clusters: int,
     orientation: Dict[str, float],
     previous: Optional[Segmenter],
 ) -> Tuple[Dict[int, int], Dict[int, Dict[str, float]]]:
@@ -38,11 +40,6 @@ def canonical_mapping(
         return {pred: seg for seg, pred in enumerate(order)}, profiles
 
     old = {s: p for s, p in previous.segment_profile.items() if s >= 0}
-    if len(old) != k:
-        raise ValueError(
-            f"El modelo previo tiene k={len(old)} y el nuevo k={k}. Con distinto "
-            "k no hay continuidad de segmento posible: versiona y comunica el cambio."
-        )
     any_p = next(iter(profiles.values()))
     cols = [
         c
@@ -178,7 +175,7 @@ def _severity(
     return score
 
 
-def _hungarian(cost: List[List[float]]) -> List[int]:
+def _hungarian(cost: Sequence[Sequence[float]]) -> List[int]:
     """
     Asignación de costo mínimo. Usa scipy si está; si no, greedy.
     """
@@ -235,7 +232,7 @@ def stabilize_labels(
             )
         )
         .withColumn(
-            "segment_estable",
+            "final_segment",
             F.last("_conf", ignorenulls=True).over(
                 w.rowsBetween(
                     Window.unboundedPreceding,
@@ -244,4 +241,82 @@ def stabilize_labels(
             )
         )
         .drop("_conf", *lags)
+    )
+
+
+def stabilize_week(
+    scored: DataFrame,
+    history: DataFrame,
+    week: int,
+    confirm_weeks: int = CONFIRM_WEEKS,
+) -> DataFrame:
+    """
+    Adds segment_estable to the rows of a single new week from each
+    cuadrilla's previous rows.
+
+    Parameters
+    ----------
+    scored : DataFrame
+        Rows of `week`, one per cuadrilla, with cuadrilla_id and
+        segment.
+    history : DataFrame
+        Rows written by earlier runs: cuadrilla_id, week, segment and
+        segment_estable. Only rows before `week` are used, and only
+        the last confirm_weeks of each cuadrilla matter.
+    week : int
+        Week of `scored`.
+    confirm_weeks : int
+        Same value as in stabilize_labels.
+
+    Returns
+    -------
+    DataFrame
+        `scored` with segment_estable. The new segment is taken when
+        the cuadrilla has fewer than confirm_weeks previous rows or
+        when its last confirm_weeks - 1 segments equal the new one;
+        otherwise it keeps its previous segment_estable. Run week
+        after week, this gives the same segment_estable as
+        stabilize_labels over the whole history. A history row without
+        segment (written before that column existed) never confirms a
+        change.
+    """
+    w = Window.partitionBy("cuadrilla_id").orderBy(F.col("week").desc())
+    lags = [f"_lag{i}" for i in range(1, confirm_weeks)]
+
+    # State of each cuadrilla from its last confirm_weeks rows.
+    state = (
+        history
+        .where(F.col("week") < week)
+        .withColumn("_rn", F.row_number().over(w))
+        .where(F.col("_rn") <= confirm_weeks)
+        .groupBy("cuadrilla_id")
+        .agg(
+            F.count(F.lit(1)).alias("_n_prev"),
+            F.max(
+                F.when(F.col("_rn") == 1, F.col("final_segment"))
+            ).alias("_prev_estable"),
+            *[
+                F.max(
+                    F.when(F.col("_rn") == i, F.col("segment"))
+                ).alias(c)
+                for i, c in enumerate(lags, start=1)
+            ],
+        )
+    )
+
+    # Confirm the new segment or keep the previous one.
+    same = F.lit(True)
+    for c in lags:
+        same = same & (F.col(c) == F.col("segment"))
+    first_rows = F.coalesce(F.col("_n_prev"), F.lit(0)) < confirm_weeks
+
+    return (
+        scored
+        .join(state, on="cuadrilla_id", how="left")
+        .withColumn(
+            "final_segment",
+            F.when(first_rows | same, F.col("segment"))
+            .otherwise(F.coalesce(F.col("_prev_estable"), F.col("segment")))
+        )
+        .drop("_n_prev", "_prev_estable", *lags)
     )

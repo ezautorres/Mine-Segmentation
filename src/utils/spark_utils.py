@@ -15,13 +15,16 @@ Functions
     Registers a temporary UDF in the Spark session.
 - save_table :
     Saves a DataFrame as a Hive table.
+- save_week :
+    Writes one week into an existing table without touching the
+    other weeks.
 """
 # Necessary imports.
 import os
-from pyspark.sql import SparkSession, DataFrame
+from pyspark.sql import SparkSession, DataFrame, functions as F
 
 class SparkManager:
-    
+
     @staticmethod
     def getSparkSession(app_name: str) -> SparkSession:
         """
@@ -47,12 +50,11 @@ class SparkManager:
             .config("spark.driverEnv.PYTHONPATH", base_dir)
             .config("spark.sql.parquet.int96RebaseModeInRead", "LEGACY")
             .config("spark.sql.parquet.int96RebaseModeInWrite", "LEGACY")
-            # Applies to the whole run: exploration, training and scoring.
             .config("spark.sql.codegen.wholeStage", "false")
             .getOrCreate()
         )
         return SparkManager._spark
-    
+
 def register_udf(
     spark: SparkSession,
     udf_name: str = "bdf_voltage_simpleapi_v2",
@@ -61,7 +63,7 @@ def register_udf(
 ) -> None:
     """
     Register a temporary UDF in the Spark session.
-    
+
     Parameters
     ----------
     spark : SparkSession
@@ -73,7 +75,7 @@ def register_udf(
     """
     spark.sql(
         f"""
-        CREATE TEMPORARY FUNCTION {udf_name} AS 
+        CREATE TEMPORARY FUNCTION {udf_name} AS
         '{udf_class}' USING JAR '{jar_path}'
         """
     )

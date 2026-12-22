@@ -20,6 +20,15 @@ from .constants import (
 
 def build_features(df: DataFrame) -> DataFrame:
     """
+    Aggregates the clients of each (cuadrilla_id, week).
+    - has_features = 1: the aggregates use only the clients with
+      long_time_flag = 1 (tenure of at least min_weeks).
+    - has_features = 0: the cuadrilla has no such client, so the same
+      aggregates use all its clients. The model does not train on these
+      rows; it only labels them by the closest centroid
+      (origin SIN_ANTIGUEDAD).
+
+    n_original_clients always counts all the clients.
     """
     df = (
         df
@@ -30,14 +39,39 @@ def build_features(df: DataFrame) -> DataFrame:
         .cache()
     )
 
-    coverage = _add_coverage_info(df)
-    features = (
+    # Long time cuadrillas.
+    long_time = (
         _add_features(df.where(F.col("long_time_flag") == 1))
         .withColumn("has_features", F.lit(1))
     )
+
+    # Cuadrillas without long-time clients: aggregates over all clients.
+    no_long_time = (
+        df
+        .join(
+            (
+                df
+                .groupBy("cuadrilla_id", "week")
+                .agg(F.max("long_time_flag").alias("_any_long_time"))
+                .where(F.col("_any_long_time") == 0)
+                .drop("_any_long_time")
+            ),
+            on=["cuadrilla_id", "week"],
+            how="inner",
+        )
+    )
+    no_long_time = (
+        _add_features(no_long_time)
+        .withColumn("has_features", F.lit(0))
+    )
+
     result = (
-        coverage
-        .join(features, on=["cuadrilla_id", "week"], how="left")
+        _add_coverage_info(df)
+        .join(
+            long_time.unionByName(no_long_time),
+            on=["cuadrilla_id", "week"],
+            how="left",
+        )
         .withColumn(
             "has_features",
             F.coalesce(F.col("has_features"), F.lit(0))

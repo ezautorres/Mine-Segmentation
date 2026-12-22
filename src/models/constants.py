@@ -1,9 +1,7 @@
 """
 constants.py
 ------------
-Model settings. The ABT catalogs (products, colors, buckets, plan
-status, etc.) are imported from data/constants.py so that data and
-models share a single definition of the column names.
+Model settings.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
@@ -22,12 +20,13 @@ from data.constants import (
     STATUS_RULES_LABELS,
 )
 
-#! Fit and score.
+# Fit and score.
 SEED          : int   = 261125  # Seed of the final k-means.
 SHRINK_M      : float = 20.0    # Pseudo-counts of the shrunk rates.
+MIN_CLIENTS   : int   = 20      # Long-time clients needed to be eligible.
 CONFIRM_WEEKS : int   = 3       # Weeks in a new segment before moving.
 
-#! Compositions.
+# Compositions.
 OUTS_CAP_BALANCE_MIX : List[str] = [
     f"pct_outs_cap_balance_{p}"
     for p in PRODUCTS_EXTENDED
@@ -42,45 +41,205 @@ RATIOS : Dict[str, Tuple[str, str]] = {
     },
 }
 
-#! Segment profile (evaluation.perfil_clusters).
+# Segment labels, from worst to best.
+LABELS   : List[str] = ["Carbon", "Bronce", "Plata", "Oro", "Diamante"]
+NO_LABEL : str       = "NO_ELIGIBLE"
+
+# Origin of each weekly label (column segment_origin, scoring.score).
+ORIGIN_MODEL       : str = "MODEL"       # Eligible: k-means of the model.
+ORIGIN_PARTIAL     : str = "PARTIAL"     # Long-time clients, no requests or no plans.
+ORIGIN_FEW_CLIENTS : str = "FEW_CLIENTS" # Requests and plans, < MIN_CLIENTS long-time clients.
+ORIGIN_NO_TENURE   : str = "NO_TENURE"   # No long-time client: all its clients.
+ORIGIN_NO_DATA     : str = "NO_DATA"     # No feature with data: stays NO_LABEL.
+ORIGINS : List[str] = [
+    ORIGIN_MODEL,
+    ORIGIN_PARTIAL,
+    ORIGIN_FEW_CLIENTS,
+    ORIGIN_NO_TENURE,
+    ORIGIN_NO_DATA,
+]
+
+# Label score: (metric, numerator, denominator, weight).
+LABEL_METRICS : List[Tuple[str, str, str, float]] = [
+
+    ("overdue_balance_per_client"     , "overdue_balance"          , "n_total_clients"      , -1.0),
+    ("interest_per_client"            , "interest_flow"            , "n_total_clients"      , +1.0),
+    ("risk_cap_balance_per_client"    , "risk_cap_balance"         , "n_total_clients"      , -1.0),
+    ("paid_amount_per_cleint"         , "paid_amount"              , "n_total_clients"      , +1.0),
+    ("overdue_over_outs_cap_balance"  , "overdue_balance"          , "outs_cap_balance"     , -1.0),
+    ("risk_cap_over_outs_cap_balance" , "risk_cap_balance"         , "outs_cap_balance"     , -1.0),
+    ("paid_over_outs_cap_balance"     , "paid_amount"              , "outs_cap_balance"     , +1.0),
+    ("ticket_per_order"               , "outs_cap_balance"         , "n_current_orders"     , +1.0),
+    ("paid_per_order"                 , "paid_amount"              , "n_current_orders"     , +1.0),
+    ("plans_per_client"               , "n_plans"                  , "n_total_clients"      , -1.0),
+    ("pct_clients_with_plan"          , "n_clients_with_plan_info" , "n_total_clients"      , -1.0),
+    ("pct_VIGENTE_plan"               , "n_VIGENTE_status_plan"    , "n_plans"              , -1.0),
+    ("pct_CUMPLIDO_plan"              , "n_CUMPLIDO_status_plan"   , "n_plans"              , +1.0),
+    ("pct_INCUMPLIDO_plan"            , "n_INCUMPLIDO_status_plan" , "n_plans"              , -1.0),
+    ("pct_SEGM_1_clients"             , "n_segm_1_clients"         , "n_total_clients"      , -1.0),
+    ("pct_SEGM_3_clients"             , "n_segm_3_clients"         , "n_total_clients"      , +1.0),
+    ("pct_RED_clients"                , "n_RED_clients"            , "n_clients_with_color" , -1.0),
+    ("pct_YELLOW_clients"             , "n_YELLOW_clients"         , "n_clients_with_color" , -0.5),
+    ("pct_GREEN_clients"              , "n_GREEN_clients"          , "n_clients_with_color" , +1.0),
+    ("pct_G1_clients"                 , "n_G1_clients"             , "n_clients_with_g"     , +1.0),
+    ("pct_G2_clients"                 , "n_G2_clients"             , "n_clients_with_g"     , -1.0),
+    ("pct_G3_clients"                 , "n_G3_clients"             , "n_clients_with_g"     , -1.0),
+    ("pct_G4_clients"                 , "n_G4_clients"             , "n_clients_with_g"     , -1.0),
+    ("pct_bucket_0_clients"           , "n_bucket_0_clients"       , "n_total_clients"      , +1.0),
+    ("pct_bucket_1_clients"           , "n_bucket_1_clients"       , "n_total_clients"      , -1.0),
+    ("pct_bucket_2_clients"           , "n_bucket_2_clients"       , "n_total_clients"      , -1.0),
+    ("pct_bucket_3_clients"           , "n_bucket_3_clients"       , "n_total_clients"      , -1.0),
+    ("pct_bucket_4_6_clients"         , "n_bucket_4_6_clients"     , "n_total_clients"      , -1.0),
+    ("pct_bucket_7_9_clients"         , "n_bucket_7_9_clients"     , "n_total_clients"      , -1.0),
+]
+
+# Segment profile.
 POSTERIOR_METRICS : List[Tuple] = [
 
-    # General.
     ("Cuadrillas", "share", None),
     ("Clientes", "avg", "n_original_clients"),
     ("Clientes evaluados", "avg", "n_total_clients"),
-    ("% Clientes evaluados", "ratio", ("n_total_clients", "n_original_clients")),
+    (
+        "% Clientes evaluados",
+        "ratio",
+        ("n_total_clients", "n_original_clients")
+    ),
 
-    ("Saldo atrasado por cliente @6sem", "ratio", ("overdue_balance", "n_total_clients")),
-    ("Interes pagado por cliente @6sem", "ratio", ("interest_flow", "n_total_clients")),
-    ("Saldo en riesgo por cliente @6sem", "ratio", ("risk_cap_balance", "n_total_clients")),
-    ("Saldo cap por cliente @6sem", "ratio", ("outs_cap_balance", "n_total_clients")),
-    ("Abono por cliente @6sem", "ratio", ("paid_amount", "n_total_clients")),
-    ("Abono Sdo Cap por cliente @6sem", "ratio", ("paid_cap_balance", "n_total_clients")),
+    (
+        "Saldo atrasado por cliente @6sem",
+        "ratio",
+        ("overdue_balance", "n_total_clients")
+    ),
+    (
+        "Interes pagado por cliente @6sem",
+        "ratio",
+        ("interest_flow", "n_total_clients")
+    ),
+    (
+        "Saldo en riesgo por cliente @6sem",
+        "ratio",
+        ("risk_cap_balance", "n_total_clients")
+    ),
+    (
+        "Saldo cap por cliente @6sem",
+        "ratio",
+        ("outs_cap_balance", "n_total_clients")
+    ),
+    (
+        "Abono por cliente @6sem",
+        "ratio",
+        ("paid_amount", "n_total_clients")
+        ),
+    (
+        "Abono Saldo Capital por cliente @6sem",
+        "ratio",
+        ("paid_cap_balance", "n_total_clients")
+    ),
 
-    ("Saldo atrasado / Saldo Capital", "ratio", ("overdue_balance", "outs_cap_balance")),
-    ("Saldo en riesgo / Saldo Capital", "ratio", ("risk_cap_balance", "outs_cap_balance")),
-    ("% Saldo atrasado en riesgo", "ratio", ("overdue_balance", "risk_cap_balance")),
-    ("Pagado / Saldo Capital", "ratio", ("paid_amount", "outs_cap_balance")),
-    ("Pagado / Pagado Capital", "ratio", ("paid_amount", "paid_cap_balance")),
-    ("Capital Pagado / Saldo Capital", "ratio", ("paid_cap_balance", "outs_cap_balance")),
+    (
+        "Saldo atrasado / Saldo Capital",
+        "ratio",
+        ("overdue_balance", "outs_cap_balance")
+    ),
+    (
+        "Saldo en riesgo / Saldo Capital",
+        "ratio",
+        ("risk_cap_balance", "outs_cap_balance")
+    ),
+    (
+        "Saldo atrasado / Saldo en riesgo",
+        "ratio",
+        ("overdue_balance", "risk_cap_balance")
+    ),
+    (
+        "Pagado / Saldo Capital",
+        "ratio",
+        ("paid_amount", "outs_cap_balance")
+    ),
+    (
+        "Pagado / Pagado Capital",
+        "ratio",
+        ("paid_amount", "paid_cap_balance")
+    ),
+    (
+        "Capital Pagado / Saldo Capital",
+        "ratio",
+        ("paid_cap_balance", "outs_cap_balance")
+    ),
 
-    ("Pedidos historicos por cliente", "ratio", ("n_historical_orders", "n_total_clients")),
-    ("Pedidos finalizados por cliente", "ratio", ("n_finished_orders", "n_total_clients")),
-    ("Pedidos historicos terminados", "ratio", ("n_finished_orders", "n_historical_orders")),
-    ("% clientes con pedidos terminados", "ratio", ("n_clients_with_finished_orders", "n_total_clients")),
-    ("Pedidos activos por cliente", "ratio", ("n_current_orders", "n_total_clients")),
-    ("% clientes con pedidos activos", "ratio", ("n_clients_with_current_orders", "n_total_clients")),
-    ("Solicitudes por cliente", "ratio", ("n_reqs", "n_total_clients")),
-    ("% clientes con solicitudes", "ratio", ("n_clients_with_reqs", "n_total_clients")),
-    ("Solicitudes / Pedidos finalizados", "ratio", ("n_reqs", "n_finished_orders")),
-    ("Planes por cliente", "ratio", ("n_plans", "n_total_clients")),
-    ("% clientes con plan", "ratio", ("n_clients_with_plan_info", "n_total_clients")),
-    ("% solicitudes digitales", "ratio", ("n_digital_reqs", "n_reqs")),
-    ("% Planes cumplidos", "ratio", ("n_CUMPLIDO_status_plan", "n_planes_resueltos")),
+    (
+        "Pedidos historicos por cliente",
+        "ratio",
+        ("n_historical_orders", "n_total_clients")
+    ),
+    (
+        "Pedidos finalizados por cliente",
+        "ratio",
+        ("n_finished_orders", "n_total_clients")
+    ),
+    (
+        "Pedidos historicos terminados",
+        "ratio",
+        ("n_finished_orders", "n_historical_orders")
+    ),
+    (
+        "% clientes con pedidos terminados",
+        "ratio",
+        ("n_clients_with_finished_orders", "n_total_clients")),
+    (
+        "Pedidos activos por cliente",
+        "ratio",
+        ("n_current_orders", "n_total_clients")),
+    (
+        "% clientes con pedidos activos",
+        "ratio",
+        ("n_clients_with_current_orders", "n_total_clients")),
+    (
+        "Solicitudes por cliente",
+        "ratio",
+        ("n_reqs", "n_total_clients")
+    ),
+    (
+        "% clientes con solicitudes",
+        "ratio",
+        ("n_clients_with_reqs", "n_total_clients")
+    ),
+    (
+        "Solicitudes / Pedidos finalizados",
+        "ratio",
+        ("n_reqs", "n_finished_orders")
+    ),
+    (
+        "Planes por cliente",
+        "ratio",
+        ("n_plans", "n_total_clients")
+    ),
+    (
+        "% clientes con plan",
+        "ratio",
+        ("n_clients_with_plan_info", "n_total_clients")
+    ),
+    (
+        "% solicitudes digitales",
+        "ratio",
+        ("n_digital_reqs", "n_reqs")
+    ),
+    (
+        "% Planes cumplidos",
+        "ratio",
+        ("n_CUMPLIDO_status_plan", "n_planes_resueltos")
+    ),
 
-    ("Ticket por pedido", "ratio", ("outs_cap_balance", "n_current_orders")),
-    ("Pagado por pedido", "ratio", ("paid_amount", "n_current_orders")),
+    (
+        "Ticket por pedido",
+        "ratio",
+        ("outs_cap_balance", "n_current_orders")
+    ),
+    (
+        "Pagado por pedido",
+        "ratio",
+        ("paid_amount", "n_current_orders")
+    ),
 
 ] + [
     (
@@ -155,18 +314,3 @@ POSTERIOR_METRICS : List[Tuple] = [
     )
     for v in VENTIL_GROUPS
 ]
-
-#! Cluster ordering (stability.canonical_mapping).
-ORIENTATION: Dict[str, float] = {
-    "pct_RED_clients"              : -1.0,
-    "pct_YELLOW_clients"           : +0.5,
-    "pct_GREEN_clients"            : +1.0,
-
-    "pct_CUMPLIDO_status_plan"     : +1.0,
-    "pct_INCUMPLIDO_status_plan"   : -1.0,
-
-    "pct_amount_paid_outs_cap"     : +1.0,
-
-    "pct_bucket_0_overdue_balance" : +1.0,
-    "pct_bucket_0_clients"         : +1.0,
-}

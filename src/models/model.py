@@ -12,15 +12,19 @@ from typing import Sequence, Dict
 from pyspark.sql import DataFrame, SparkSession, functions as F
 from utils.generals import save_csv
 from data.dataset import get_dataset
+from .constants import ORIGIN_MODEL, ORIGINS
 from .evaluation import (
     segment_sizes,
     build_profile_input,
     perfil_clusters,
     check_rf,
+    label_report,
+    stability_report,
+    partial_assignment_report,
 )
 from .scoring import score
 from .segmenter import Segmenter
-from .stability import stabilize_labels
+from .stability import stabilize_labels, stabilize_week
 from .training import fit_segmenter
 
 
@@ -38,25 +42,24 @@ def get_model(
     logger: logging.Logger,
 ) -> Segmenter:
     """
-    Train mode: explores and fits on the training set. Otherwise loads
-    the saved model from model_path.
+    Train mode: explores and fits on the training set.
+    Otherwise loads the saved model from model_path.
     """
     if train_mode:
         logger.info("Train mode active.")
         logger.info("   Generating train dataset.")
-        #df_dataset = get_dataset(
-        #    spark=spark,
-        #    pivot_week=train_pivot_week,
-        #    n_history_weeks=n_history_weeks,
-        #    n_depth_weeks=n_depth_weeks,
-        #    min_weeks=min_weeks,
-        #    logger=logger,
-        #    saving_mode=False,
-        #)
-        df_dataset = (
-            spark.table(f"ws_cyc_analitica.tt_1200456_mines_{train_pivot_week}_{n_history_weeks}_{n_depth_weeks}")
-            .where(F.col("week").between(202610, 202625))
+        df_dataset = get_dataset(
+            spark=spark,
+            pivot_week=train_pivot_week,
+            n_history_weeks=n_history_weeks,
+            n_depth_weeks=n_depth_weeks,
+            min_weeks=min_weeks,
+            logger=logger,
         )
+        #df_dataset = (
+        #    spark.table("ws_cyc_analitica.tt_1200456_mines_202640_35_6")
+        #    .where(F.col("week").between(202610, 202625))
+        #)
         logger.info("   Train dataset loaded successfully.")
 
         logger.info("   Exploring train dataset.")
@@ -99,8 +102,6 @@ def _run_explore(
     """
     Feature diagnostics and k selection on the training set.
     """
-    # Imported here so that scoring-only runs do not need pandas,
-    # sklearn or scipy.
     from .exploration import feature_analysis, select_k
 
     reports = feature_analysis(df, n_depth_weeks, specs)
@@ -140,14 +141,15 @@ def _run_train(
     """
     seg = fit_segmenter(
         df=df,
-        k=n_clusters,
+        n_clusters=n_clusters,
         n_depth_weeks=n_depth_weeks,
         specs=specs,
         block_weights=config["block_weights"],
         drop_cols=config["drop_cols"],
         previous=previous
     )
-    #seg.save(f"{model_path}")
+    seg.save(f"{model_path}")
+
     return seg
 
 
@@ -156,9 +158,28 @@ def run_infer(
     seg: Segmenter,
 ) -> DataFrame:
     """
-    Scores df and stabilizes the segments across weeks.
+    Scores df (several weeks, e.g. the evaluation table) and
+    stabilizes the segments across those weeks. segment and
+    segment_estable hold the labels in LABELS (NO_LABEL only for rows
+    with no data, origin SIN_DATOS); segment_origin says how each
+    weekly label was obtained.
     """
     return stabilize_labels(score(df, seg))
+
+
+def run_week(
+    df: DataFrame,
+    seg: Segmenter,
+    history: DataFrame,
+    week: int,
+) -> DataFrame:
+    """
+    Weekly production run: scores the single week in df and stabilizes
+    it with the labels already published for each cuadrilla (history,
+    from read_label_history). Gives the same segment_estable as
+    run_infer over the whole history.
+    """
+    return stabilize_week(score(df, seg), history, week)
 
 
 def evaluate_model(
@@ -166,15 +187,50 @@ def evaluate_model(
     df_score: DataFrame,
     df_rf: DataFrame,
     week: int,
+    seg: Segmenter,
 ) -> None:
     """
-    Writes the segment sizes per week, the segment profile of `week`
-    and the roll-forward by segment.
+    Writes the reports:
+    - Over all the cuadrillas (what gets published): segment sizes per
+      week (tamanos_segment_estable.csv), origin of the labels per week
+      (origen.csv) and week-to-week changes (cambios_semana.csv,
+      transiciones.csv).
+    - Only over the cuadrillas labeled by the model, to keep measuring
+      what each label means: profile of `week` (perfil.csv),
+      roll-forward (rf.csv) and label report (etiquetas.csv).
+    - validacion_parcial.csv: how reliable the labels of non-eligible
+      cuadrillas are (partial_assignment_report).
     """
-    save_csv(segment_sizes(scored), "tamanos_segment_estable.csv")
+    # The reports only need these columns. Caching them runs the
+    # scoring once for every report instead of once per report.
+    segments = (
+        scored
+        .select(
+            "cuadrilla_id",
+            "week",
+            "segment",
+            "final_segment",
+            "segment_origin",
+        )
+        .cache()
+    )
+    model_segments = segments.where(F.col("segment_origin") == ORIGIN_MODEL)
 
-    tabla = perfil_clusters(build_profile_input(df_score, scored), week=week)
+    save_csv(segment_sizes(segments), "tamanos_segment.csv")
+    save_csv(segment_sizes(segments, "segment_origin"), "origen.csv")
+
+    tabla = perfil_clusters(build_profile_input(df_score, model_segments), week=week)
     save_csv(tabla, "perfil.csv")
 
-    rf_info = check_rf(df_rf, scored)
+    rf_info = check_rf(df_rf, model_segments)
     save_csv(rf_info, "rf.csv")
+
+    save_csv(label_report(rf_info, seg), "etiquetas.csv")
+
+    cambios, transiciones = stability_report(segments)
+    save_csv(cambios, "cambios_semana.csv")
+    save_csv(transiciones, "transiciones.csv")
+
+    segments.unpersist()
+
+    save_csv(partial_assignment_report(scored, seg), "validacion_parcial.csv")

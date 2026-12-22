@@ -2,8 +2,9 @@
 features.py
 -----------
 Features shared by fit and score. The statistics are learned only on
-the training set (compute_priors, fit_caps) and applied frozen on both
-paths (build_features, apply_caps).
+the training set and applied frozen. feature_denominators and
+availability tell which features of a row come from data, to label
+the rows that are not eligible.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
@@ -13,19 +14,23 @@ import operator
 from functools import reduce
 from typing import Dict, List, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Column
-from .constants import OUTS_CAP_BALANCE_MIX, RATIOS, SHRINK_M
+from .constants import OUTS_CAP_BALANCE_MIX, RATIOS, SHRINK_M, MIN_CLIENTS
 from .specs import ShrinkSpec
 
 
 def add_eligibility(df: DataFrame) -> DataFrame:
     """
-    Flag each (cuadrilla_id, week) as eligible for clustering.
+    Flag each (cuadrilla_id, week) as eligible for clustering: it has
+    at least MIN_CLIENTS long-time clients (n_total_clients, with
+    has_features = 1), requests and plans. The same rule is used to
+    train and to score.
     """
     return (
         df
         .withColumn(
             "is_eligible",
             (F.col("has_features") == 1)
+            & (F.coalesce(F.col("n_total_clients"), F.lit(0)) >= MIN_CLIENTS)
             & (F.coalesce(F.col("n_reqs"), F.lit(0)) > 0)
             & (F.coalesce(F.col("n_plans"), F.lit(0)) > 0)
         )
@@ -276,6 +281,79 @@ def build_features(
     return df, blocks
 
 
+INTENSITY_DENOMINATORS: Dict[str, str] = {
+    "log_overdue_balance_per_client"   : "n_total_clients",
+    "log_interest_per_client"          : "n_total_clients",
+    "log_risk_cap_balance_per_client"  : "n_total_clients",
+    "log_rt_overdue_risk"              : "risk_cap_balance",
+    "log_rt_paid_outs"                 : "outs_cap_balance",
+    "log_reqs_per_client"              : "n_total_clients",
+    "log_plans_per_client"             : "n_total_clients",
+    "log_historical_orders_per_client" : "n_total_clients",
+    "log_orders_per_active_client"     : "n_clients_with_current_orders",
+    "log_outs_per_order"               : "n_current_orders",
+    "log_paid_per_order"               : "n_current_orders",
+    "log_rt_plans_reqs"                : "n_total_clients",
+}
+
+
+def feature_denominators(
+    features: Sequence[str],
+    block_of: Dict[str, str],
+    specs: Sequence[ShrinkSpec],
+) -> Dict[str, str]:
+    """
+    Column that must be positive for each model feature to come from
+    data. When that column is zero or null, build_features and
+    apply_caps fill the feature anyway (the prior for shrunk rates, the
+    ILR of the priors for mixes, the lower cap for intensities), and
+    that value is not information about the cuadrilla.
+    """
+    by_feature = {
+        s.out: s.den
+        for s in specs
+        if not s.block.endswith("_MIX")
+        }
+    by_feature.update(INTENSITY_DENOMINATORS)
+    by_block: Dict[str, set] = {
+        "outs_cap_balance_MIX": {den for _, den in RATIOS.values()},
+    }
+    for s in specs:
+        if s.block.endswith("_MIX"):
+            by_block.setdefault(s.block, set()).add(s.den)
+
+    out = {}
+    for f in features:
+        dens = (
+            {by_feature[f]}
+            if f in by_feature
+            else by_block.get(block_of[f], set())
+        )
+        out[f] = next(iter(dens))
+
+    return out
+
+
+def availability(
+    features: Sequence[str],
+    block_of: Dict[str, str],
+    specs: Sequence[ShrinkSpec],
+    hidden: Sequence[str] = (),
+) -> Column:
+    """
+    Array with one boolean per feature, in the order of `features`:
+    true when the feature comes from data (see feature_denominators).
+    Features whose column is in 'hidden' are marked as missing.
+    """
+    dens = feature_denominators(features, block_of, specs)
+    return F.array(*[
+        F.lit(False)
+        if dens[f] in hidden
+        else F.coalesce(F.col(dens[f]).cast("double"), F.lit(0.0)) > 0
+        for f in features
+    ])
+
+
 def fit_caps(
     df: DataFrame,
     cols: Sequence[str],
@@ -285,7 +363,7 @@ def fit_caps(
     """
     Learns the [lo, hi] quantiles of each column on the training set.
     """
-    qs = df.approxQuantile(cols, [lo, hi], 0.001)
+    qs = df.approxQuantile(list(cols), [lo, hi], 0.001)
     return {c: (q[0], q[1]) for c, q in zip(cols, qs)}
 
 
@@ -316,12 +394,18 @@ def _deflate_by_week(
 ) -> DataFrame:
     """
     Divides each amount column by the weekly median of that amount per
-    client, computed on the rows with n_total_clients > 0. The deflated
-    values replace the original columns.
+    client. The deflated values replace the original columns.
+
+    The medians use the rows aggregated from long-time clients
+    (has_features = 1) with n_total_clients > 0. Rows aggregated from
+    all clients (has_features = 0) are deflated with those medians but
+    do not move them, so they do not change the features of the other
+    cuadrillas. Before those rows existed, the condition on
+    has_features selected the same rows.
     """
     med = (
         df
-        .where(F.col("n_total_clients") > 0)
+        .where((F.col("n_total_clients") > 0) & (F.col("has_features") == 1))
         .groupBy("week")
         .agg(
             *[

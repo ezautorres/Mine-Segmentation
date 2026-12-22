@@ -1,13 +1,15 @@
 {
     "week"             : 202650,
     "train_mode"       : true,
+    "production_mode"  : false,
     "train_pivot_week" : 202640,
     "n_history_weeks"  : 35,
     "n_depth_weeks"    : 6,
     "min_weeks"        : 8,
     "tbl_out"          : "ws_cyc_analitica.tt_1200456_mines",
     "n_clusters"       : 5,
-    "model_path"       : "/trained",
+    "model_path"       : "../trained",
+    "max_fallback_share" : 0.30,
     "CONFIG": {
         "block_weights": {},
         "drop_cols": []

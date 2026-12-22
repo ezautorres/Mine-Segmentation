@@ -12,15 +12,49 @@ Cada archivo de `src/models` solo importa de los que están arriba en esta tabla
 |---|---|
 | `constants.py` | `ORIENTATION`, `RATIOS`, `POSTERIOR_METRICS`, `SEED`, `SHRINK_M`, `CONFIRM_WEEKS`. Los catálogos del ABT vienen de `data/constants.py` |
 | `specs.py` | `ShrinkSpec` y `default_shrink_specs` |
-| `features.py` | `add_eligibility`, `compute_priors`, `build_features`, `fit_caps`, `apply_caps` |
+| `features.py` | `add_eligibility`, `compute_priors`, `build_features`, `fit_caps`, `apply_caps`, `feature_denominators`, `availability` |
 | `pipeline.py` | `validate_block_weights`, `select_blocks`, `flatten_blocks`, `block_scaling_vector`, `build_pipeline` |
 | `segmenter.py` | `Segmenter`: todo lo que viaja del fit al score, con `save` y `load` |
-| `stability.py` | `canonical_mapping` y `stabilize_labels` |
+| `stability.py` | `canonical_mapping`, `stabilize_labels` y `stabilize_week` |
+| `labels.py` | `fit_labels` y `rank_segments`: etiqueta de cada segmento, de Carbon a Diamante |
 | `training.py` | `prepare_training_set` y `fit_segmenter` |
-| `scoring.py` | `score` y `add_centroid_distances` |
-| `evaluation.py` | `segment_sizes`, `perfil_clusters` y `check_rf` |
+| `scoring.py` | `score`, `assign_non_eligible`, `add_nearest_cluster` y `add_centroid_distances` |
+| `evaluation.py` | `segment_sizes`, `perfil_clusters`, `check_rf`, `label_report`, `stability_report` y `partial_assignment_report` |
 | `exploration.py` | `feature_analysis` y `select_k`. Solo se importa en modo entrenamiento |
-| `model.py` | Orquestación que usa `main.py`: `get_model`, `run_infer`, `evaluate_model` |
+| `model.py` | Orquestación que usa `main.py`: `get_model`, `run_infer`, `run_week`, `check_origins`, `evaluate_model` |
+
+Fuera de `src/models`, `data/labels_table.py` lee y arma la tabla publicada, y `utils/spark_utils.py` tiene `save_week`, que escribe una semana sin tocar las demás.
+
+En la salida, `segment` y `segment_estable` traen la etiqueta del segmento (Carbon, Bronce, Plata, Oro, Diamante) para todas las cuadrillas de la cosecha, y `segment_origin` dice de dónde salió la etiqueta de la semana.
+
+### Cuadrillas no elegibles
+
+El modelo solo califica a las elegibles. A las demás se les asigna el centroide más cercano, midiendo la distancia en el espacio del modelo (mismo scaler y pesos por bloque) pero solo con las variables que tienen datos. Una variable tiene datos cuando su denominador es positivo (`feature_denominators`); si no, `build_features` la rellena con el prior o el límite inferior del cap, y ese valor no dice nada de la cuadrilla.
+
+| `segment_origin` | Cuadrilla | Cómo se califica |
+|---|---|---|
+| `MODELO` | Elegible: al menos `MIN_CLIENTS` (20) clientes de antigüedad, con solicitudes y planes | El modelo, igual que siempre |
+| `PARCIAL` | Con clientes de antigüedad, sin solicitudes o sin planes | Centroide más cercano sin las variables que le faltan |
+| `POCOS_CLIENTES` | Con solicitudes y planes, pero menos de `MIN_CLIENTS` clientes de antigüedad | Centroide más cercano con todas las variables que tienen datos; casi siempre coincide con lo que daría el modelo. No entra al entrenamiento |
+| `SIN_ANTIGUEDAD` | Sin ningún cliente con `min_weeks` semanas | La cosecha agrega todos sus clientes (`has_features = 0`) y se asigna igual que `PARCIAL` |
+| `SIN_DATOS` | Ninguna variable con datos | Queda `NO_ELIGIBLE`. Con la cosecha actual no debería pasar; sí pasa en tablas cosechadas antes de este cambio |
+
+Ninguna no elegible entra al entrenamiento. Las `SIN_ANTIGUEDAD` tampoco entran a la mediana semanal de la deflactación, que solo usa filas con `has_features = 1`, así que no cambian las variables de las demás.
+
+### Corrida semanal en producción
+
+Con `"production_mode": true` en `config/params.json`, cada corrida:
+
+1. Revisa que la tabla de `LABELS_TABLE` (`ma_bdbaz.ml_cyc_clasificacion_minas`) tenga las columnas obligatorias (semana, cuadrilla, `sgmto_mina` y `sgmto_mina_sem`) y ninguna que no sepa llenar, antes de cosechar.
+2. Cosecha solo `week` con `get_dataset`, con el mismo `min_weeks` del entrenamiento.
+3. Lee de esa tabla las últimas `CONFIRM_WEEKS` semanas de cada cuadrilla, anteriores a `week`.
+4. Hace el scoring y aplica la regla de `CONFIRM_WEEKS` a la semana nueva (`run_week` → `stabilize_week`).
+5. Se detiene sin escribir si la semana no tiene cuadrillas o si la proporción calificada fuera del modelo pasa de `max_fallback_share` (`check_origins`).
+6. Escribe la semana con la etiqueta publicada (`sgmto_mina`, estabilizada), la semanal (`sgmto_mina_sem`) y `fdfechacreacion`. El origen (`origen_sgmto`) solo se escribe si la tabla tiene esa columna, como una copia de control en dev; en la tabla productiva no existe y el origen queda en el log de la corrida.
+
+Corrida semana tras semana, da el mismo `segment_estable` que `stabilize_labels` sobre todo el historial. Volver a correr una semana la reemplaza si la tabla está particionada por `num_periodo_sem`; si no lo está, la corrida falla en vez de duplicarla. Las semanas que se escribieron sin `sgmto_mina_sem` no confirman cambios, así que al arrancar la etiqueta publicada se mueve hasta juntar `CONFIRM_WEEKS` semanas con la columna nueva.
+
+Con `"production_mode": false` se corre la evaluación sobre la tablota. `perfil.csv`, `rf.csv` y `etiquetas.csv` usan solo las cuadrillas con origen `MODELO`, para seguir midiendo qué significa cada etiqueta. `tamanos_segment_estable.csv`, `origen.csv`, `cambios_semana.csv` y `transiciones.csv` usan todas, porque describen lo que se publica. `validacion_parcial.csv` mide qué tan confiable es la etiqueta de las no elegibles (`partial_assignment_report`).
 
 ---
 
@@ -48,14 +82,14 @@ Las dos rutas comparten el mismo código de features. Lo que cambia es que una c
 
 | Ruta de entrenamiento | Ruta de scoring |
 |---|---|
-| `add_eligibility` — marca cartera y solicitudes | `add_eligibility` — mismo código, mismas reglas |
-| filtro: solo semanas de train, solo elegibles | no elegibles → segmento −1 / −2, sin pasar por el modelo |
+| `add_eligibility` — marca antigüedad (`MIN_CLIENTS`), solicitudes y planes | `add_eligibility` — mismo código, mismas reglas |
+| filtro: solo semanas de train, solo elegibles | no elegibles → centroide más cercano con las variables que tienen datos (`assign_non_eligible`) |
 | `compute_priors` — tasa agregada de cada razón | *priors congelados, vienen del fit* |
 | `build_features` — intensidades · tasas encogidas · ILR | `build_features` — misma función, mismos argumentos |
 | `pipeline.fit` — assembler → scaler → pesos → kmeans | *`model.transform` — medias, desviaciones y centroides congelados* |
 | `canonical_mapping` — prediction → segment | *mapping congelado del fit* |
 
-**Lo que viaja del fit al score** está todo dentro del objeto `Segmenter`: los `priors`, los `caps`, los `specs` y el `shrink_m` con que se construyeron las features, el `PipelineModel` (que carga las medias y desviaciones del scaler y los centroides), el `cluster_to_segment` y el `scaling_vec`. Se guardan juntos con `.save()`: el pipeline en `pipeline/` y el resto en `meta/`, los dos a través de Spark para que queden en el mismo filesystem. Si alguna de esas piezas se separa de las otras, las etiquetas dejan de significar lo mismo.
+**Lo que viaja del fit al score** está todo dentro del objeto `Segmenter`: los `priors`, los `caps`, los `specs` y el `shrink_m` con que se construyeron las features, el `PipelineModel` (que carga las medias y desviaciones del scaler y los centroides), el `cluster_to_segment`, el `scaling_vec` y la etiqueta de cada segmento (`segment_label`) con su calificación y sus métricas. Se guardan juntos con `.save()` en la carpeta local de `model_path` (`../trained`, relativa a `src/`): el pipeline en `pipeline/` y el resto en `meta.json`. Spark ML escribe y lee el pipeline desde los executors, así que al guardar y al cargar pasa por una carpeta temporal en tu home de HDFS, que se borra al terminar. Si alguna de esas piezas se separa de las otras, las etiquetas dejan de significar lo mismo.
 
 ---
 
@@ -116,9 +150,9 @@ Orquesta todo lo anterior en **un solo `fit`**. El orden importa: primero se eli
 
 ### `score(abt, seg, …)` — solo score
 
-Parte el ABT en elegibles y no elegibles. Los elegibles pasan por el modelo y reciben `segment` vía la tabla de mapeo. Los demás reciben `−1` (sin cartera) o `−2` (sin solicitudes). Se unen con `unionByName` para que **toda** combinación cuadrilla-semana salga con fila: un panel operativo no puede tener huecos.
+Parte el ABT en elegibles y no elegibles. Los elegibles pasan por el modelo y reciben como `segment` la etiqueta de su cluster. Los demás reciben la etiqueta del centroide más cercano con las variables que tienen datos (ver «Cuadrillas no elegibles»). Se unen con `unionByName` para que **toda** combinación cuadrilla-semana salga con fila: un panel operativo no puede tener huecos.
 
-Nunca expone `prediction`. Solo `segment`.
+`segment_origin` dice cómo se obtuvo cada etiqueta. `prediction` es el número de cluster de k-means; úsalo solo para análisis, porque cambia al reentrenar.
 
 ---
 
@@ -179,6 +213,13 @@ En tus datos bajó el churn de 15.7 % a 8.8 %. Ten en cuenta que las primeras `c
 | Que el riesgo pese más que la mezcla de producto | `block_weights` en `config/params.json`; truena si un bloque no existe |
 | Agregar o quitar una tasa condicional | `default_shrink_specs()` en `specs.py` — un `ShrinkSpec` por tasa, con su bloque |
 | Cambiar qué define "sano" vs "deteriorado" | `ORIENTATION` en `constants.py` — columnas y signos |
+| Cambiar cómo se ordenan las etiquetas | `LABEL_METRICS` en `constants.py` — métricas y pesos (positivo = más alto es mejor) |
+| Cambiar los nombres de las etiquetas | `LABELS` en `constants.py`, de peor a mejor |
+| Ver cuánto cambian las etiquetas de una semana a otra | `cambios_semana.csv` y `transiciones.csv`, que escribe `evaluate_model` |
+| Cambiar la tabla publicada o el nombre de sus columnas | `LABELS_TABLE` en `config/params.json` |
+| Cambiar cuántas no elegibles se toleran antes de detener la corrida | `max_fallback_share` en `config/params.json` |
+| Cambiar el mínimo de clientes de antigüedad para que el modelo califique a una cuadrilla | `MIN_CLIENTS` en `constants.py`; aplica igual al entrenar y al calificar |
+| Agregar una variable de intensidad | `build_features` y su denominador en `INTENSITY_DENOMINATORS` (`features.py`) |
 | Que las tasas con poca evidencia se peguen más al prior | `SHRINK_M` en `constants.py`, súbelo (40, 60…) |
 | Cambiar cuánto tarda una cuadrilla en moverse de segmento | `CONFIRM_WEEKS` en `constants.py` |
 | Usar la mezcla de colocación en vez de la de saldo | `mix_source="monto"` |

@@ -2,9 +2,7 @@
 exploration.py
 --------------
 Analysis before training: feature diagnostics (feature_analysis) and
-choice of k (select_k). Only used in train mode; model.py imports it
-inside _run_explore so that scoring runs do not need pandas, sklearn
-or scipy.
+choice of k (select_k). Only used in train mode.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.

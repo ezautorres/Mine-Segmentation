@@ -27,7 +27,7 @@ def get_dataset(
     logger: logging.Logger,
     saving_mode: bool = False,
     table_name: str = "",
-) -> Optional[DataFrame]:
+) -> DataFrame:
     """
     """
     weeks = get_weeks_around(spark, pivot_week, n_history_weeks)

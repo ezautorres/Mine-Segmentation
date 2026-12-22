@@ -10,7 +10,7 @@ Date   : December 2026.
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 from pyspark.sql import DataFrame, functions as F, Window
-from .constants import ORIENTATION, SEED, SHRINK_M
+from .constants import SEED, SHRINK_M
 from .features import (
     add_eligibility,
     compute_priors,
@@ -19,12 +19,12 @@ from .features import (
     apply_caps,
 )
 from .pipeline import (
-    validate_block_weights,
     select_blocks,
     flatten_blocks,
     block_scaling_vector,
     build_pipeline,
 )
+from .labels import fit_labels
 from .segmenter import Segmenter
 from .specs import ShrinkSpec
 from .stability import canonical_mapping
@@ -155,7 +155,6 @@ def prepare_training_set(
         feat = apply_caps(feat, caps)
 
     # Feature space.
-    validate_block_weights(blocks, block_weights)
     blocks = select_blocks(blocks, drop_cols)
     features, block_of = flatten_blocks(blocks)
     svec = block_scaling_vector(features, block_of, block_weights)
@@ -180,13 +179,13 @@ def prepare_training_set(
 
 def fit_segmenter(
     df: DataFrame,
-    k: int,
+    n_clusters: int,
     n_depth_weeks: int,
     specs: Sequence[ShrinkSpec],
     disjoint_sampling: bool = False,
     block_weights: Optional[Dict[str, float]] = None,
     previous: Optional[Segmenter] = None,
-    orientation: Dict[str, float] = ORIENTATION,
+    orientation: Dict[str, float] = {},
     drop_cols: Sequence[str] = (),
     shrink_m: float = SHRINK_M,
 ) -> Segmenter:
@@ -219,7 +218,7 @@ def fit_segmenter(
     model = build_pipeline(
         features=ts.features,
         scaling_vec=ts.scaling_vec,
-        k=k,
+        n_clusters=n_clusters,
         seed=seed,
         weight_col=ts.weight_col
     ).fit(feat_train)
@@ -227,11 +226,18 @@ def fit_segmenter(
     scored = model.transform(feat_train)
     mapping, profiles = canonical_mapping(
         scored=scored,
-        k=k,
+        n_clusters=n_clusters,
         orientation=orientation,
         previous=previous,
     )
     segment_profile = {mapping[p]: pr for p, pr in profiles.items()}
+
+    # Labels from worst to best, computed on the original ABT (df).
+    segment_label, segment_score, segment_metrics = fit_labels(
+        df_raw=df,
+        scored=scored,
+        cluster_to_segment=mapping,
+    )
 
     seg = Segmenter(
         pipeline_model=model,
@@ -243,10 +249,13 @@ def fit_segmenter(
         priors=ts.priors,
         specs=list(specs),
         shrink_m=shrink_m,
-        k=k,
+        n_clusters=n_clusters,
         seed=seed,
         train_weeks=ts.weeks,
         caps=ts.caps,
+        segment_label=segment_label,
+        segment_score=segment_score,
+        segment_metrics=segment_metrics,
     )
     feat_train.unpersist()
 
