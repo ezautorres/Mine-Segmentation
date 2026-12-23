@@ -1,10 +1,10 @@
 """
 labels.py
 ---------
-Segment labels from worst to best (LABELS: Carbon ... Diamante). The
-order is learned once at fit time from a weighted sum of business
-metrics and frozen in the Segmenter, so a segment keeps its label
-every week. score() names each segment by its label.
+Segment labels. The order is learned once at fit time from a
+weighted sum of metrics and frozen in the Segmenter, so a
+segment keeps its label every week. score() names each segment
+by its label.
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
@@ -12,23 +12,23 @@ Date   : December 2026.
 import math
 from typing import Dict, Sequence, Tuple
 from pyspark.sql import Column, DataFrame, functions as F
-from .constants import LABELS, LABEL_METRICS
+from .constants import LABELS, ORIENTATION
 
 
 def fit_labels(
     df_raw: DataFrame,
     scored: DataFrame,
     cluster_to_segment: Dict[int, int],
-    metrics: Sequence[Tuple[str, str, str, float]] = LABEL_METRICS,
+    metrics: Sequence[Tuple[str, str, str, float]] = ORIENTATION,
     labels: Sequence[str] = LABELS,
 ) -> Tuple[Dict[int, str], Dict[int, float], Dict[int, Dict[str, float]]]:
     """
-    Labels each segment from its business metrics on the training rows.
+    Labels each segment from its metrics on the training rows.
 
     Parameters
     ----------
     df_raw : DataFrame
-        Original ABT (amounts as they come, not deflated).
+        Original ABT.
     scored : DataFrame
         Training rows with cuadrilla_id, week and prediction.
     cluster_to_segment : Dict[int, int]
@@ -44,10 +44,15 @@ def fit_labels(
     segment_label, segment_score, segment_metrics : Dict
         Label, score and metric values of each segment.
     """
-    cols = list(dict.fromkeys(c for _, num, den, _ in metrics for c in (num, den)))
+    cols = list(
+        dict.fromkeys(
+            c for _, num, den, _ in metrics
+            for c in (num, den)
+        )
+    )
     missing = [c for c in cols if c not in df_raw.columns]
     if missing:
-        raise ValueError(f"Faltan columnas para las etiquetas: {missing}.")
+        raise ValueError(f"Columns for the labels are missing: {missing}.")
 
     rows = (
         scored
@@ -75,7 +80,7 @@ def fit_labels(
         for name, num, den, _ in metrics:
             if not r[den]:
                 raise ValueError(
-                    f"El segmento {s} tiene {den} = 0; no se puede calcular {name}."
+                    f"The segment {s} has {den} = 0; {name} cannot be calculated."
                 )
             values[s][name] = float(r[num]) / float(r[den])
 
@@ -86,7 +91,7 @@ def fit_labels(
 
 def rank_segments(
     values: Dict[int, Dict[str, float]],
-    metrics: Sequence[Tuple[str, str, str, float]] = LABEL_METRICS,
+    metrics: Sequence[Tuple[str, str, str, float]] = ORIENTATION,
     labels: Sequence[str] = LABELS,
 ) -> Tuple[Dict[int, str], Dict[int, float]]:
     """
@@ -96,8 +101,7 @@ def rank_segments(
     """
     if len(values) != len(labels):
         raise ValueError(
-            f"Hay {len(values)} segmentos y {len(labels)} etiquetas; "
-            "deben coincidir."
+            f"There are {len(values)} segments and {len(labels)} labels."
         )
     segments = sorted(values)
     score = {s: 0.0 for s in segments}

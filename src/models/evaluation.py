@@ -20,11 +20,15 @@ from pyspark.sql import (
 from .constants import POSTERIOR_METRICS, LABELS, NO_LABEL, ORIGIN_MODEL
 from .features import availability, feature_denominators
 from .labels import lookup
-from .scoring import add_nearest_cluster
+from .scoring import _add_nearest_cluster
 from .segmenter import Segmenter
 
 
-def segment_sizes(scored: DataFrame, col: str = "final_segment") -> DataFrame:
+def segment_sizes(
+    scored: DataFrame,
+    col: str,
+    labels: List[str] = [*LABELS, NO_LABEL],
+) -> DataFrame:
     """
     Share of each value of 'col' per week, one column per value.
     """
@@ -37,7 +41,7 @@ def segment_sizes(scored: DataFrame, col: str = "final_segment") -> DataFrame:
             F.col("count") / F.sum("count").over(Window.partitionBy("week"))
         )
         .groupBy("week")
-        .pivot(col, [*LABELS, NO_LABEL])
+        .pivot(col, list(labels))
         .agg(F.first("pct"))
         .orderBy("week")
     )
@@ -84,7 +88,10 @@ def perfil_clusters(
         df
         .rollup(col)
         .agg(
-            F.grouping(col).alias("_is_total"),
+            F.when(
+                F.col(col).isNull(),
+                F.lit(1)
+            ).otherwise(F.lit(0)).alias("_is_total"),
             F.count(F.lit(1)).alias("_n"),
             *[
                 F.sum(
@@ -440,7 +447,7 @@ def partial_assignment_report(scored: DataFrame, seg: Segmenter) -> DataFrame:
             else availability(seg.features, seg.block_of, seg.specs, hidden)
         )
         r = (
-            add_nearest_cluster(base, seg, available, out="_pred")
+            _add_nearest_cluster(base, seg, available, out="_pred")
             .withColumn("_label", lookup(seg.cluster_label, "_pred"))
             .agg(
                 F.count(F.lit(1)).alias("n"),

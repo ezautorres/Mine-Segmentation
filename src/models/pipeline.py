@@ -83,15 +83,7 @@ def build_pipeline(
     init_steps: int = 5,
 ) -> Pipeline:
     """
-    Ensambla el pipeline: assembler + scaler + pesos por bloque + kmeans.
-
-    `handleInvalid="error"` es deliberado. Con "keep" un nulo entra al vector
-    como NaN, el StandardScaler lo propaga y la asignación sale basura en
-    silencio. Prefieres que truene en el momento.
-
-    `tol` chico e `init_mode="k-means||"`: dejar que converja. Un tol grande con
-    semilla fija hace que el resultado dependa de la semilla y no de los datos.
-    `init_steps` solo aplica a k-means||, es inerte con "random".
+    Assemble the pipeline: assembler + scaler + per-block weights + k-means.
     """
     stages = [
         VectorAssembler(

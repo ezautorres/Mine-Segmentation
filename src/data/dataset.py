@@ -6,7 +6,7 @@ Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import logging
-from typing import Optional
+from typing import Optional, overload, Literal
 from pyspark.sql import SparkSession, DataFrame
 from functools import reduce
 from .collection import (
@@ -18,6 +18,31 @@ from .dataset_utils import get_weeks_around
 from .grouping import build_features
 
 
+@overload
+def get_dataset(
+    spark: SparkSession,
+    pivot_week: int,
+    n_history_weeks: int,
+    n_depth_weeks: int,
+    min_weeks: int,
+    logger: logging.Logger,
+    saving_mode: Literal[False] = False,
+    table_name: str = ...,
+) -> DataFrame: ...
+
+
+@overload
+def get_dataset(
+    spark: SparkSession,
+    pivot_week: int,
+    n_history_weeks: int,
+    n_depth_weeks: int,
+    min_weeks: int,
+    logger: logging.Logger,
+    saving_mode: Literal[True],
+    table_name: str = ...,
+) -> None: ...
+
 def get_dataset(
     spark: SparkSession,
     pivot_week: int,
@@ -27,7 +52,7 @@ def get_dataset(
     logger: logging.Logger,
     saving_mode: bool = False,
     table_name: str = "",
-) -> DataFrame:
+) -> Optional[DataFrame]:
     """
     """
     weeks = get_weeks_around(spark, pivot_week, n_history_weeks)

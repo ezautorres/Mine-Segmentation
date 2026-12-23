@@ -142,6 +142,7 @@ def get_cuadrilla_info(spark: SparkSession) -> DataFrame:
             F.col("fizonageografica").alias("fizonageo"),
             F.col("ficuadrante").alias("ficuadrantegeo"),
             F.col("fiidcuadrilla").alias("cuadrilla_id"),
+            F.col("fideptoid").alias("gerency_id"),
         )
     )
 

@@ -12,8 +12,8 @@ from pyspark.sql import SparkSession
 from utils.spark_utils import SparkManager, register_udf, save_table
 from utils.config import LoggerFactory, load_params
 from data.dataset import get_dataset
-from data.labels_table import read_label_history, to_labels_table
-from models.constants import CONFIRM_WEEKS, LABELS, NO_LABEL
+from data.labels_table import get_label_history
+from models.constants import CONFIRM_WEEKS
 from models.model import (
     get_model,
     run_infer,
@@ -22,22 +22,23 @@ from models.model import (
 )
 from models.specs import default_shrink_specs
 SHRINK_SPECS = default_shrink_specs()
-
-# Load parameters.
 params = load_params()
-infer_week = params["week"]
-train_mode = params["train_mode"]
+
+# Current wek.
+week            = params["week"]
+n_depth_weeks   = params["n_depth_weeks"]
+n_clusters      = params["n_clusters"]
+min_weeks       = params["min_weeks"]
 production_mode = params["production_mode"]
-train_pivot_week = params["train_pivot_week"]
-n_history_weeks = params["n_history_weeks"]
-n_depth_weeks = params["n_depth_weeks"]
-min_weeks = params["min_weeks"]
-tbl_out = params["tbl_out"] + f"_{infer_week}"
-n_clusters = params["n_clusters"]
+
+tbl_out    = params["tbl_out"] + f"_{week}"
 model_path = params["model_path"]
-max_fallback_share = params["max_fallback_share"]
-tbl_dataset = f"{tbl_out}_{train_pivot_week}_{n_history_weeks}_{n_depth_weeks}"
-CONFIG = params["CONFIG"]
+CONFIG     = params["CONFIG"]
+
+# Retrain mode.
+train_mode       = params["train_mode"]
+train_pivot_week = params["train_pivot_week"]
+n_history_weeks  = params["n_history_weeks"]
 
 
 def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
@@ -47,31 +48,31 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
     start_time = time.time()
     print("")
     register_udf(spark)
-    logger = LoggerFactory.create_logger("MINE", log_path)
+    logger = LoggerFactory.create_logger("MINES", log_path)
 
     # PARAMETERS.
     logger.info(
         "\n=== Parameters ===\n"
-        "   Inference week : %s\n"
-        "   Train mode     : %s\n"
-        "   Production     : %s\n"
-        "   Train week     : %s\n"
-        "   History weeks  : %s\n"
-        "   Depth weeks    : %s\n"
-        "   Min weeks      : %s\n"
-        "   Table out      : %s\n"
-        "   # Clusters     : %s\n"
-        "   Model path     : %s\n",
-        infer_week,
-        train_mode,
+        "   Inference week   : %s\n"
+        "   Depth weeks      : %s\n"
+        "   # Clusters       : %s\n"
+        "   Min weeks        : %s\n"
+        "   Production Mode  : %s\n"
+        "   Table out        : %s\n"
+        "   Model path       : %s\n"
+        "   Train mode       : %s\n"
+        "   Train pivot week : %s\n"
+        "   History weeks    : %s\n",
+        week,
+        n_depth_weeks,
+        n_clusters,
+        min_weeks,
         production_mode,
+        tbl_out,
+        model_path,
+        train_mode,
         train_pivot_week,
         n_history_weeks,
-        n_depth_weeks,
-        min_weeks,
-        tbl_out,
-        n_clusters,
-        model_path
     )
 
     try:
@@ -95,12 +96,10 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
         if production_mode:
 
-            columns = spark.table("ma_bdbaz.ml_cyc_clasificacion_minas").columns
-
             logger.info("Getting dataset to score.")
             df_score = get_dataset(
                 spark=spark,
-                pivot_week=infer_week,
+                pivot_week=week,
                 n_history_weeks=0,
                 n_depth_weeks=n_depth_weeks,
                 min_weeks=min_weeks,
@@ -108,22 +107,14 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
             )
             logger.info("Dataset to score loaded successfully.")
 
-            logger.info("Reading previous labels.")
-            history = read_label_history(
-                spark=spark,
-                week=infer_week,
-                n_rows=CONFIRM_WEEKS,
-                labels=[*LABELS, NO_LABEL],
-            )
-
             # Applying model.
             logger.info("Running model.")
-            scored = run_week(df_score, seg, history, infer_week).cache()
+            history = get_label_history(spark, week, CONFIRM_WEEKS)
+            scored = run_week(df_score, seg, history, week)
 
             # Saving.
             logger.info("Saving final results.")
-            df = to_labels_table(scored, columns)
-            save_table(df, tbl_out)
+            save_table(scored, tbl_out)
             scored.unpersist()
 
         else:
@@ -139,8 +130,9 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
             scored = run_infer(df_score, seg)
 
             logger.info("Evaluating model.")
-            #df_rf = spark.table(f"ws_cyc_analitica.tt_1200456_mines_rf_202643_202651")
-            #evaluate_model(scored, df_score, df_rf, train_pivot_week, seg)
+            #df_rf = spark.table("ws_cyc_analitica.tt_1200456_mines_rf_202643_202651")
+            df_rf = spark.table("ws_cyc_analitica.tt_1200456_mines_rf_202605_202640")
+            evaluate_model(scored, df_score, df_rf, train_pivot_week, seg)
 
             # Last processing.
             logger.info("Processing final information.")
@@ -161,11 +153,9 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
         logger.exception(f"An error occurred: {str(e)}")
 
 
-
-
 def _rf_cteu(spark: SparkSession, start_week: int, end_week: int):
     from pyspark.sql import functions as F, Window
-    start_week_ = 202640
+    start_week_ = 202604
 
     df = (
         spark.table("rd_baz_bdclientes.rd_clasificacteu")
@@ -366,5 +356,5 @@ if __name__ == '__main__':
 
     spark = SparkManager.getSparkSession("MINAS")
     main(spark)
-    #rf(spark, 202643, 202651)
+    #rf(spark, 202605, 202640)
     spark.stop()

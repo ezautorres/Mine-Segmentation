@@ -20,10 +20,8 @@ from .specs import ShrinkSpec
 
 def add_eligibility(df: DataFrame) -> DataFrame:
     """
-    Flag each (cuadrilla_id, week) as eligible for clustering: it has
-    at least MIN_CLIENTS long-time clients (n_total_clients, with
-    has_features = 1), requests and plans. The same rule is used to
-    train and to score.
+    Flag each (cuadrilla_id, week) as eligible for clustering.
+    The same rule is used to train and to score.
     """
     return (
         df
@@ -341,7 +339,7 @@ def availability(
     hidden: Sequence[str] = (),
 ) -> Column:
     """
-    Array with one boolean per feature, in the order of `features`:
+    Array with one boolean per feature, in the order of 'features':
     true when the feature comes from data (see feature_denominators).
     Features whose column is in 'hidden' are marked as missing.
     """

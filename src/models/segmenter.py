@@ -1,8 +1,7 @@
 """
 segmenter.py
 ------------
-Fitted model: everything that travels from fit to score. If any piece
-is replaced on its own, the segments stop meaning the same thing.
+Fitted model: everything that travels from fit to score..
 
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
@@ -27,22 +26,22 @@ class Segmenter:
     shrinkage used to build the features, and the label of each
     segment with the score and metrics behind it.
     """
-    pipeline_model: PipelineModel
-    features: List[str]
-    block_of: Dict[str, str]
-    scaling_vec: List[float]
-    cluster_to_segment: Dict[int, int]
-    segment_profile: Dict[int, Dict[str, float]]
-    priors: Dict[str, float]
-    specs: List[ShrinkSpec]
-    shrink_m: float
-    n_clusters: int
-    seed: int
-    train_weeks: List[int] = field(default_factory=list)
-    caps: Dict[str, Tuple[float, float]] = field(default_factory=dict)
-    segment_label: Dict[int, str] = field(default_factory=dict)
-    segment_score: Dict[int, float] = field(default_factory=dict)
-    segment_metrics: Dict[int, Dict[str, float]] = field(default_factory=dict)
+    pipeline_model     : PipelineModel
+    features           : List[str]
+    block_of           : Dict[str, str]
+    scaling_vec        : List[float]
+    cluster_to_segment : Dict[int, int]
+    segment_profile    : Dict[int, Dict[str, float]]
+    priors             : Dict[str, float]
+    specs              : List[ShrinkSpec]
+    shrink_m           : float
+    n_clusters         : int
+    seed               : int
+    train_weeks        : List[int] = field(default_factory=list)
+    caps               : Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    segment_label      : Dict[int, str] = field(default_factory=dict)
+    segment_score      : Dict[int, float] = field(default_factory=dict)
+    segment_metrics    : Dict[int, Dict[str, float]] = field(default_factory=dict)
 
     @property
     def kmeans_model(self) -> KMeansModel:
@@ -51,7 +50,7 @@ class Segmenter:
     @property
     def cluster_label(self) -> Dict[int, str]:
         """
-        Label of each k-means cluster (prediction).
+        Label of each kmeans cluster (prediction).
         """
         return {
             c: self.segment_label[s]
@@ -61,15 +60,8 @@ class Segmenter:
 
     def save(self, path: str) -> None:
         """
-        Saves the model in the local folder `path` (relative to the
-        working directory if it is relative): the pipeline in
-        {path}/pipeline and the rest in {path}/meta.json. A model
-        already saved there is overwritten.
-
-        Spark ML writes the pipeline from the executors, so it cannot
-        write straight to this machine's disk. It is written first to a
-        temporary folder in the user's home of the default filesystem
-        (HDFS), copied from there, and the temporary folder is removed.
+        Saves the model in the local folder 'path' the pipeline in
+        {path}/pipeline and the rest in {path}/meta.json.
         """
         meta = {
             "features"           : self.features,
@@ -85,24 +77,24 @@ class Segmenter:
                 for a, b
                 in self.segment_profile.items()
             },
-            "priors"             : self.priors,
-            "specs"              : [asdict(s) for s in self.specs],
-            "shrink_m"           : self.shrink_m,
-            "n_clusters"         : self.n_clusters,
-            "seed"               : self.seed,
-            "train_weeks"        : self.train_weeks,
-            "caps"               : self.caps,
-            "segment_label"      : {
+            "priors"        : self.priors,
+            "specs"         : [asdict(s) for s in self.specs],
+            "shrink_m"      : self.shrink_m,
+            "n_clusters"    : self.n_clusters,
+            "seed"          : self.seed,
+            "train_weeks"   : self.train_weeks,
+            "caps"          : self.caps,
+            "segment_label" : {
                 str(a): b
                 for a, b
                 in self.segment_label.items()
             },
-            "segment_score"      : {
+            "segment_score" : {
                 str(a): b
                 for a, b
                 in self.segment_score.items()
             },
-            "segment_metrics"    : {
+            "segment_metrics" : {
                 str(a): b
                 for a, b
                 in self.segment_metrics.items()
@@ -141,10 +133,6 @@ class Segmenter:
     def load(cls, path: str) -> "Segmenter":
         """
         Loads a model saved with save() from the local folder `path`.
-        The pipeline is copied to a temporary folder in the user's home
-        of the default filesystem, loaded from there (Spark ML reads it
-        from the executors) and the temporary folder is removed: once
-        loaded, the model is in memory.
         """
         local = os.path.abspath(path)
         with open(os.path.join(local, "meta.json")) as fh:
@@ -187,9 +175,6 @@ class Segmenter:
 
 def _staging_dir(spark: SparkSession) -> Tuple[Any, Any, str]:
     """
-    Hadoop FileSystem of the default filesystem (HDFS), its Path class
-    and a new temporary folder in the user's home there, where Spark ML
-    can write and read.
     """
     sc = spark.sparkContext
     jvm: Any = sc._jvm

@@ -41,7 +41,7 @@ RATIOS : Dict[str, Tuple[str, str]] = {
     },
 }
 
-# Segment labels, from worst to best.
+# Segment labels.
 LABELS   : List[str] = ["Carbon", "Bronce", "Plata", "Oro", "Diamante"]
 NO_LABEL : str       = "NO_ELIGIBLE"
 
@@ -60,7 +60,7 @@ ORIGINS : List[str] = [
 ]
 
 # Label score: (metric, numerator, denominator, weight).
-LABEL_METRICS : List[Tuple[str, str, str, float]] = [
+ORIENTATION : List[Tuple[str, str, str, float]] = [
 
     ("overdue_balance_per_client"     , "overdue_balance"          , "n_total_clients"      , -1.0),
     ("interest_per_client"            , "interest_flow"            , "n_total_clients"      , +1.0),
@@ -224,12 +224,6 @@ POSTERIOR_METRICS : List[Tuple] = [
         "ratio",
         ("n_digital_reqs", "n_reqs")
     ),
-    (
-        "% Planes cumplidos",
-        "ratio",
-        ("n_CUMPLIDO_status_plan", "n_planes_resueltos")
-    ),
-
     (
         "Ticket por pedido",
         "ratio",

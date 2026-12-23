@@ -33,8 +33,6 @@ from .stability import canonical_mapping
 def assert_no_nulls(df: DataFrame, features: Sequence[str]) -> None:
     """
     Fails early if any of the given columns contain nulls.
-    This is a useful early check to fail fast rather than
-    have the training process fail later due to nulls.
     """
     row = (
         df
@@ -90,14 +88,14 @@ class TrainingSet:
     Training sample with its features built, plus what was learned
     from it.
     """
-    df: DataFrame
-    features: List[str]
-    block_of: Dict[str, str]
-    scaling_vec: List[float]
-    priors: Dict[str, float]
-    caps: Dict[str, Tuple[float, float]]
-    weeks: List[int]
-    weight_col: Optional[str]
+    df          : DataFrame
+    features    : List[str]
+    block_of    : Dict[str, str]
+    scaling_vec : List[float]
+    priors      : Dict[str, float]
+    caps        : Dict[str, Tuple[float, float]]
+    weeks       : List[int]
+    weight_col  : Optional[str]
 
 
 def prepare_training_set(
@@ -111,19 +109,9 @@ def prepare_training_set(
     shrink_m: float = SHRINK_M,
 ) -> TrainingSet:
     """
-    Builds the training set: eligibility, sample weeks, priors on the
-    eligible sample, features, caps, feature space and weights.
+    Builds the training set: eligibility, sample weeks, priors on
+    the eligible sample, features, caps, feature space and weights.
     fit_segmenter, select_k and feature_analysis all use it.
-
-    Parameters
-    ----------
-    disjoint_sampling : bool
-        True keeps only non-overlapping pivot weeks and does not weight
-        the rows. False keeps every week and gives each cuadrilla a
-        total weight of 1 (column "w").
-    use_caps : bool
-        Learns the 1%-99% caps of the intensity block and applies them.
-        fit_segmenter uses True; select_k and feature_analysis use False.
     """
     # Adding eligibility.
     df = add_eligibility(df)
@@ -194,7 +182,6 @@ def fit_segmenter(
     segment mapping. The object that is profiled is the one that is
     returned.
     """
-    # Set seeds.
     seed = SEED
 
     # Training set.
@@ -226,13 +213,12 @@ def fit_segmenter(
     scored = model.transform(feat_train)
     mapping, profiles = canonical_mapping(
         scored=scored,
-        n_clusters=n_clusters,
         orientation=orientation,
         previous=previous,
     )
     segment_profile = {mapping[p]: pr for p, pr in profiles.items()}
 
-    # Labels from worst to best, computed on the original ABT (df).
+    # Labels from worst to best.
     segment_label, segment_score, segment_metrics = fit_labels(
         df_raw=df,
         scored=scored,

@@ -237,5 +237,8 @@ def _add_coverage_info(df: DataFrame) -> DataFrame:
     return (
         df
         .groupBy("cuadrilla_id", "week")
-        .agg(F.count("*").alias("n_original_clients"))
+        .agg(
+            F.count("*").alias("n_original_clients"),
+            F.first("gerency_id").alias("gerency_id"),
+        )
     )
