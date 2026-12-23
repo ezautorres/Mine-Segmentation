@@ -114,11 +114,11 @@ def get_weeks_around(
 
     # Choose filter and ordering direction.
     if forward:
-        filter_expr = F.col("num_periodo_sem_") >= pivot_week + 1
-        order_expr = F.col("num_periodo_sem_").asc()
+        filter_expr = F.col("week") >= pivot_week + 1
+        order_expr = F.col("week").asc()
     else:
-        filter_expr = F.col("num_periodo_sem_") <= pivot_week - 1
-        order_expr = F.col("num_periodo_sem_").desc()
+        filter_expr = F.col("week") <= pivot_week - 1
+        order_expr = F.col("week").desc()
 
     # Filter, order, limit, and collect the weeks into a list.
     df = (
@@ -127,16 +127,70 @@ def get_weeks_around(
             F.concat(
                 F.col("nanioekt"),
                 F.lpad(F.col("nsemanaekt"), 2, "0")
-            ).cast("int").alias("num_periodo_sem_")
+            ).cast("int").alias("week")
         )
         .distinct()
         .where(filter_expr)
         .orderBy(order_expr)
         .limit(n)
-        .agg(F.collect_list("num_periodo_sem_").alias("weeks"))
+        .agg(F.collect_list("week").alias("weeks"))
         .first()
     )
 
     weeks = df.weeks if df and df.weeks else []
 
     return [pivot_week] + weeks
+
+
+def count_weeks_between(
+    spark: SparkSession,
+    start_week: int,
+    end_week: int,
+) -> int:
+    """
+    Returns the number of weeks between two weeks, both inclusive.
+
+    Parameters
+    ----------
+    spark : SparkSession
+        The Spark session.
+    start_week : int
+        The first week, in YYYYWW format.
+    end_week : int
+        The last week, in YYYYWW format.
+
+    Returns
+    -------
+    int
+        The number of weeks in [start_week, end_week].
+    """
+    if start_week > end_week:
+        raise ValueError(
+            f"start_week ({start_week}) must be <= end_week ({end_week})."
+        )
+
+    row = (
+        spark.table("rd_baz_bdclientes.rd_cat_tiempo")
+        .select(
+            F.concat(
+                F.col("nanioekt"),
+                F.lpad(F.col("nsemanaekt"), 2, "0")
+            ).cast("int").alias("week")
+        )
+        .where(F.col("week").between(start_week, end_week))
+        .agg(
+            F.countDistinct(F.col("week")).alias("n_weeks"),
+            F.min(F.col("week")).alias("min_week"),
+            F.max(F.col("week")).alias("max_week"),
+        )
+        .first()
+    )
+
+    # Both endpoints must exist; otherwise the count is wrong.
+    assert row is not None
+    if row.min_week != start_week or row.max_week != end_week:
+        raise ValueError(
+            f"{start_week} and/or {end_week} not found."
+        )
+
+    return row.n_weeks

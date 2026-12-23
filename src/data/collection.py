@@ -11,6 +11,7 @@ from .dataset_utils import (
     get_weeks_around,
     status_plan_col,
     add_week,
+    count_weeks_between,
 )
 from .constants import (
     SEGMS,
@@ -256,6 +257,7 @@ def get_interest_info(
     """
     """
     table = "ec_baz_bdclientes.ec_cre_comportamental_layout_cerebro_full"
+    n_weeks = count_weeks_between(spark, start_week, end_week)
     return (
         spark.table(table)
         .where(
@@ -275,6 +277,8 @@ def get_interest_info(
             F.min(F.struct("week", "v")).alias("_first"),
             F.count("v").alias("n_week_obs"),
         )
+        .where(F.col("n_week_obs") == F.lit(n_weeks))
+        .select(
             F.col("client_id"),
             (F.col("_last")["v"] - F.col("_first")["v"]).alias("interest_flow"),
         )
