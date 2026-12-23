@@ -70,7 +70,7 @@ def build_profile_input(
     )
 
 
-def perfil_clusters(
+def profile_clusters(
     df: DataFrame,
     week: int,
     col: str = "final_segment",

@@ -21,11 +21,11 @@ Cada archivo de `src/models` solo importa de los que están arriba en esta tabla
 | `scoring.py` | `score`, `assign_non_eligible`, `add_nearest_cluster` y `add_centroid_distances` |
 | `evaluation.py` | `segment_sizes`, `perfil_clusters`, `check_rf`, `label_report`, `stability_report` y `partial_assignment_report` |
 | `exploration.py` | `feature_analysis` y `select_k`. Solo se importa en modo entrenamiento |
-| `model.py` | Orquestación que usa `main.py`: `get_model`, `run_infer`, `run_week`, `check_origins`, `evaluate_model` |
+| `model.py` | Orquestación que usa `main.py`: `get_model`, `run_infer`, `run_week`, `evaluate_model` |
 
-Fuera de `src/models`, `data/labels_table.py` lee y arma la tabla publicada, y `utils/spark_utils.py` tiene `save_week`, que escribe una semana sin tocar las demás.
+Fuera de `src/models`, `data/labels_table.py` lee la historia de la tabla publicada.
 
-En la salida, `segment` y `segment_estable` traen la etiqueta del segmento (Carbon, Bronce, Plata, Oro, Diamante) para todas las cuadrillas de la cosecha, y `segment_origin` dice de dónde salió la etiqueta de la semana.
+En la salida, `segment` (etiqueta de la semana) y `final_segment` (estabilizada) traen la etiqueta del segmento (Carbon, Bronce, Plata, Oro, Diamante) para todas las cuadrillas de la cosecha, y `segment_origin` dice de dónde salió la etiqueta de la semana. En producción, `segment` sale como el código de esa etiqueta en la tabla publicada (1 = Carbon … 5 = Diamante).
 
 ### Cuadrillas no elegibles
 
@@ -45,16 +45,15 @@ Ninguna no elegible entra al entrenamiento. Las `SIN_ANTIGUEDAD` tampoco entran 
 
 Con `"production_mode": true` en `config/params.json`, cada corrida:
 
-1. Revisa que la tabla de `LABELS_TABLE` (`ma_bdbaz.ml_cyc_clasificacion_minas`) tenga las columnas obligatorias (semana, cuadrilla, `sgmto_mina` y `sgmto_mina_sem`) y ninguna que no sepa llenar, antes de cosechar.
-2. Cosecha solo `week` con `get_dataset`, con el mismo `min_weeks` del entrenamiento.
-3. Lee de esa tabla las últimas `CONFIRM_WEEKS` semanas de cada cuadrilla, anteriores a `week`.
-4. Hace el scoring y aplica la regla de `CONFIRM_WEEKS` a la semana nueva (`run_week` → `stabilize_week`).
-5. Se detiene sin escribir si la semana no tiene cuadrillas o si la proporción calificada fuera del modelo pasa de `max_fallback_share` (`check_origins`).
-6. Escribe la semana con la etiqueta publicada (`sgmto_mina`, estabilizada), la semanal (`sgmto_mina_sem`) y `fdfechacreacion`. El origen (`origen_sgmto`) solo se escribe si la tabla tiene esa columna, como una copia de control en dev; en la tabla productiva no existe y el origen queda en el log de la corrida.
+1. Cosecha solo `week` con `get_dataset`, con el mismo `min_weeks` del entrenamiento.
+2. Lee de `ma_bdbaz.ml_cyc_clasificacion_minas` las últimas `CONFIRM_WEEKS` filas de cada cuadrilla anteriores a `week` (`get_label_history`): `sgmto_mina` es la etiqueta final y `fitipo_mina` el código de la etiqueta de la semana, que `run_week` convierte de vuelta a etiqueta.
+3. Hace el scoring y aplica la regla de `CONFIRM_WEEKS` a la semana nueva (`run_week` → `stabilize_week`).
 
-Corrida semana tras semana, da el mismo `segment_estable` que `stabilize_labels` sobre todo el historial. Volver a correr una semana la reemplaza si la tabla está particionada por `num_periodo_sem`; si no lo está, la corrida falla en vez de duplicarla. Las semanas que se escribieron sin `sgmto_mina_sem` no confirman cambios, así que al arrancar la etiqueta publicada se mueve hasta juntar `CONFIRM_WEEKS` semanas con la columna nueva.
+La salida ya trae los valores de esa tabla: `final_segment` corresponde a `sgmto_mina` y `segment` a `fitipo_mina`, con el código de `LABEL_CODES` (1 = Carbon … 5 = Diamante). `segment` queda nulo en las `NO_ELIGIBLE`, que no tienen código. Cuando la regla de `CONFIRM_WEEKS` frena un cambio, `segment` y `final_segment` no coinciden: uno es la semana y el otro lo publicado.
 
-Con `"production_mode": false` se corre la evaluación sobre la tablota. `perfil.csv`, `rf.csv` y `etiquetas.csv` usan solo las cuadrillas con origen `MODELO`, para seguir midiendo qué significa cada etiqueta. `tamanos_segment_estable.csv`, `origen.csv`, `cambios_semana.csv` y `transiciones.csv` usan todas, porque describen lo que se publica. `validacion_parcial.csv` mide qué tan confiable es la etiqueta de las no elegibles (`partial_assignment_report`).
+Corrida semana tras semana, da el mismo `final_segment` que `stabilize_labels` sobre todo el historial. La excepción son las `NO_ELIGIBLE`: como se publican sin código, no confirman un cambio y la cuadrilla conserva su última etiqueta. Al arrancar, la historia es del modelo anterior, cuyo `fitipo_mina` es el código de su etiqueta final. Con `CONFIRM_WEEKS = 3`, las dos primeras semanas se publica la última etiqueta del modelo anterior; desde la tercera, cada cuadrilla pasa a la etiqueta nueva cuando el modelo le da la misma tres semanas seguidas. Las cuadrillas con menos de `CONFIRM_WEEKS` filas en la tabla toman la etiqueta nueva desde el principio.
+
+Con `"production_mode": false` se corre la evaluación sobre la tablota. `perfil.csv`, `rf.csv` y `etiquetas.csv` usan solo las cuadrillas con origen `MODELO`, para seguir midiendo qué significa cada etiqueta. `tamanos_segment.csv`, `origen.csv`, `cambios_semana.csv` y `transiciones.csv` usan todas, porque describen lo que se publica. `validacion_parcial.csv` mide qué tan confiable es la etiqueta de las no elegibles (`partial_assignment_report`).
 
 ---
 
@@ -216,8 +215,7 @@ En tus datos bajó el churn de 15.7 % a 8.8 %. Ten en cuenta que las primeras `c
 | Cambiar cómo se ordenan las etiquetas | `LABEL_METRICS` en `constants.py` — métricas y pesos (positivo = más alto es mejor) |
 | Cambiar los nombres de las etiquetas | `LABELS` en `constants.py`, de peor a mejor |
 | Ver cuánto cambian las etiquetas de una semana a otra | `cambios_semana.csv` y `transiciones.csv`, que escribe `evaluate_model` |
-| Cambiar la tabla publicada o el nombre de sus columnas | `LABELS_TABLE` en `config/params.json` |
-| Cambiar cuántas no elegibles se toleran antes de detener la corrida | `max_fallback_share` en `config/params.json` |
+| Cambiar la tabla publicada o el nombre de sus columnas | `get_label_history` en `data/labels_table.py` |
 | Cambiar el mínimo de clientes de antigüedad para que el modelo califique a una cuadrilla | `MIN_CLIENTS` en `constants.py`; aplica igual al entrenar y al calificar |
 | Agregar una variable de intensidad | `build_features` y su denominador en `INTENSITY_DENOMINATORS` (`features.py`) |
 | Que las tasas con poca evidencia se peguen más al prior | `SHRINK_M` en `constants.py`, súbelo (40, 60…) |

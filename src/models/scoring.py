@@ -8,13 +8,7 @@ Date   : December 2026.
 """
 import math
 from typing import Callable, List, Optional, Sequence
-from pyspark.sql import (
-    SparkSession,
-    Column,
-    DataFrame,
-    functions as F,
-    types as T,
-)
+from pyspark.sql import DataFrame, Column, functions as F, types as T
 from .constants import (
     NO_LABEL,
     ORIGIN_MODEL,

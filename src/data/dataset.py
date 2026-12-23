@@ -6,7 +6,8 @@ Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
 import logging
-from typing import Optional, overload, Literal
+from typing import Optional, overload
+from typing_extensions import Literal
 from pyspark.sql import SparkSession, DataFrame
 from functools import reduce
 from .collection import (

@@ -12,16 +12,18 @@ from typing import Sequence, Dict
 from pyspark.sql import DataFrame, SparkSession, functions as F
 from utils.generals import save_csv
 from data.dataset import get_dataset
-from .constants import ORIGINS, ORIGIN_MODEL, CONFIRM_WEEKS
+from data.labels_table import get_label_history
+from .constants import ORIGINS, ORIGIN_MODEL, CONFIRM_WEEKS, LABEL_CODES
 from .evaluation import (
     segment_sizes,
     build_profile_input,
-    perfil_clusters,
+    profile_clusters,
     check_rf,
     label_report,
     stability_report,
     partial_assignment_report,
 )
+from .labels import lookup
 from .scoring import score
 from .segmenter import Segmenter
 from .stability import stabilize_labels, stabilize_week
@@ -48,18 +50,18 @@ def get_model(
     if train_mode:
         logger.info("Train mode active.")
         logger.info("   Generating train dataset.")
-        #df_dataset = get_dataset(
-        #    spark=spark,
-        #    pivot_week=train_pivot_week,
-        #    n_history_weeks=n_history_weeks,
-        #    n_depth_weeks=n_depth_weeks,
-        #    min_weeks=min_weeks,
-        #    logger=logger,
-        #)
-        df_dataset = (
-            spark.table("ws_cyc_analitica.tt_1200456_mines_202640_35_6")
-            .where(F.col("week").between(202610, 202625))
+        df_dataset = get_dataset(
+            spark=spark,
+            pivot_week=train_pivot_week,
+            n_history_weeks=n_history_weeks,
+            n_depth_weeks=n_depth_weeks,
+            min_weeks=min_weeks,
+            logger=logger,
         )
+        #df_dataset = (
+        #    spark.table("ws_cyc_analitica.tt_1200456_mines_202640_35_6")
+        #    .where(F.col("week").between(202610, 202625))
+        #)
         logger.info("   Train dataset loaded successfully.")
 
         logger.info("   Exploring train dataset.")
@@ -152,10 +154,7 @@ def _run_train(
     return seg
 
 
-def run_infer(
-    df: DataFrame,
-    seg: Segmenter,
-) -> DataFrame:
+def run_infer(df: DataFrame, seg: Segmenter) -> DataFrame:
     """
     Scores df (several weeks) and stabilizes the segments
     across those weeks. segment_origin says how each
@@ -165,21 +164,30 @@ def run_infer(
 
 
 def run_week(
+    spark: SparkSession,
     df: DataFrame,
     seg: Segmenter,
-    history: DataFrame,
     week: int,
 ) -> DataFrame:
     """
     Weekly production run: scores the single week in df and
     stabilizes it with the labels already published for each
     cuadrilla.
+
+    The output uses the values of the published table:
+    - segment: weekly label as its code in fitipo_mina (LABEL_CODES).
+      Null for NO_LABEL, which has no code.
+    - final_segment: stabilized label, as in sgmto_mina.
     """
-    return stabilize_week(
-        score(df, seg),
-        history,
-        week,
-        CONFIRM_WEEKS,
+    code_labels = {code: lab for lab, code in LABEL_CODES.items()}
+    history = (
+        get_label_history(spark, week, CONFIRM_WEEKS)
+        .withColumn("segment", lookup(code_labels, "segment"))
+    )
+
+    return (
+        stabilize_week(score(df, seg), history, CONFIRM_WEEKS)
+        .withColumn("segment", lookup(LABEL_CODES, "segment"))
     )
 
 
@@ -202,8 +210,6 @@ def evaluate_model(
     - validacion_parcial.csv: how reliable the labels of non-eligible
       cuadrillas are (partial_assignment_report).
     """
-    # The reports only need these columns. Caching them runs the
-    # scoring once for every report instead of once per report.
     segments = (
         scored
         .select(
@@ -218,33 +224,30 @@ def evaluate_model(
 
     save_csv(
         segment_sizes(segments, "final_segment"),
-        "tamanos_segment.csv",
+        "tamanos.csv",
     )
     save_csv(
         segment_sizes(segments, "segment_origin", ORIGINS),
-        "origen.csv",
+        "origin.csv",
     )
 
     model_segments = segments.where(F.col("segment_origin") == ORIGIN_MODEL)
     save_csv(
-        perfil_clusters(
+        profile_clusters(
             build_profile_input(df_score, model_segments),
             week=week
         ),
-        "perfil.csv",
+        "profile.csv",
     )
 
     rf_info = check_rf(df_rf, model_segments)
     save_csv(rf_info, "rf.csv")
-    save_csv(label_report(rf_info, seg), "etiquetas.csv")
+    save_csv(label_report(rf_info, seg), "labels.csv")
 
-    cambios, transiciones = stability_report(segments)
-    save_csv(cambios, "cambios_semana.csv")
-    save_csv(transiciones, "transiciones.csv")
+    weekly_changes, transitions = stability_report(segments)
+    save_csv(weekly_changes, "weekly_changes.csv")
+    save_csv(transitions, "transitions.csv")
 
     segments.unpersist()
 
-    save_csv(
-        partial_assignment_report(scored, seg),
-        "validacion_parcial.csv",
-    )
+    save_csv(partial_assignment_report(scored, seg), "validation.csv")

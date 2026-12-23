@@ -45,6 +45,11 @@ RATIOS : Dict[str, Tuple[str, str]] = {
 LABELS   : List[str] = ["Carbon", "Bronce", "Plata", "Oro", "Diamante"]
 NO_LABEL : str       = "NO_ELIGIBLE"
 
+# Carbon = 1, Bronce = 2, Plata = 3, Oro = 4, Diamante = 5.
+LABEL_CODES : Dict[str, int] = {
+    lab: code for code, lab in enumerate(LABELS, start=1)
+}
+
 # Origin of each weekly label (column segment_origin, scoring.score).
 ORIGIN_MODEL       : str = "MODEL"       # Eligible: k-means of the model.
 ORIGIN_PARTIAL     : str = "PARTIAL"     # Long-time clients, no requests or no plans.

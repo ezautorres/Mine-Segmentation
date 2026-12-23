@@ -8,9 +8,7 @@ new week, and then writes that week.
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
-from typing import Sequence
 from pyspark.sql import DataFrame, SparkSession, Window, functions as F
-
 
 def get_label_history(
     spark: SparkSession,
@@ -19,6 +17,7 @@ def get_label_history(
 ) -> DataFrame:
     """
     Last n_rows weeks written for each cuadrilla before 'week'.
+    _rn numbers them from the most recent (1); stabilize_week uses it.
     """
     return (
         spark.table("ma_bdbaz.ml_cyc_clasificacion_minas")
@@ -29,6 +28,7 @@ def get_label_history(
         .select(
             F.col("fiidcuadrilla").alias("cuadrilla_id"),
             F.col("num_periodo_sem").alias("week"),
+            F.col("fitipo_mina").alias("segment"),
             F.trim(F.col("sgmto_mina")).alias("final_segment"),
         )
         .withColumn(
@@ -40,21 +40,4 @@ def get_label_history(
             )
         )
         .where(F.col("_rn") <= n_weeks)
-        .drop("_rn")
     )
-
-
-def to_labels_table(
-    scored: DataFrame,
-    columns: Sequence[str],
-) -> DataFrame:
-    """
-    Rows of 'scored' with the published table's columns
-    """
-    exprs = {
-        "num_periodo_sem" : F.col("week").cast("int"),
-        "fiidcuadrilla"   : F.col("cuadrilla_id").cast("int"),
-        "sgmto_mina"      : F.col("final_segment"),
-    }
-
-    return scored.select(*[exprs[c].alias(c) for c in columns])

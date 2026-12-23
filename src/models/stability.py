@@ -203,7 +203,6 @@ def stabilize_labels(df: DataFrame, confirm_weeks: int) -> DataFrame:
 def stabilize_week(
     scored: DataFrame,
     history: DataFrame,
-    week: int,
     confirm_weeks: int,
 ) -> DataFrame:
     """
@@ -213,38 +212,32 @@ def stabilize_week(
     Parameters
     ----------
     scored : DataFrame
-        Rows of 'week', one per cuadrilla, with cuadrilla_id and
-        segment.
+        Rows of the new week, one per cuadrilla, with cuadrilla_id
+        and segment.
     history : DataFrame
-        Rows written by earlier runs: cuadrilla_id, week, segment and
-        segment_estable. Only rows before 'week' are used, and only
-        the last confirm_weeks of each cuadrilla matter.
-    week : int
-        Week of 'scored'.
+        Last rows of each cuadrilla before the new week, from
+        get_label_history with n_weeks = confirm_weeks: cuadrilla_id,
+        segment (weekly label), final_segment (published label) and
+        _rn (1 = most recent).
     confirm_weeks : int
         Same value as in stabilize_labels.
 
     Returns
     -------
     DataFrame
-        'scored' with segment_estable. The new segment is taken when
+        'scored' with final_segment. The new segment is taken when
         the cuadrilla has fewer than confirm_weeks previous rows or
         when its last confirm_weeks - 1 segments equal the new one;
-        otherwise it keeps its previous segment_estable. Run week
-        after week, this gives the same segment_estable as
-        stabilize_labels over the whole history. A history row without
-        segment (written before that column existed) never confirms a
-        change.
+        otherwise it keeps its previous final_segment. Run week
+        after week, this gives the same final_segment as
+        stabilize_labels over the whole history. A history row with
+        an unknown weekly label (null) never confirms a change.
     """
-    w = Window.partitionBy("cuadrilla_id").orderBy(F.col("week").desc())
     lags = [f"_lag{i}" for i in range(1, confirm_weeks)]
 
     # State of each cuadrilla from its last confirm_weeks rows.
     state = (
         history
-        .where(F.col("week") < week)
-        .withColumn("_rn", F.row_number().over(w))
-        .where(F.col("_rn") <= confirm_weeks)
         .groupBy("cuadrilla_id")
         .agg(
             F.count(F.lit(1)).alias("_n_prev"),
@@ -261,6 +254,7 @@ def stabilize_week(
     )
 
     # Confirm the new segment or keep the previous one.
+    first_rows = F.coalesce(F.col("_n_prev"), F.lit(0)) < confirm_weeks
     same = F.lit(True)
     for c in lags:
         same = same & (F.col(c) == F.col("segment"))
@@ -271,10 +265,7 @@ def stabilize_week(
         .withColumn(
             "final_segment",
             F.when(
-                F.coalesce(
-                    F.col("_n_prev"),
-                    F.lit(0)
-                ) < confirm_weeks | same,
+                first_rows | same,
                 F.col("segment")
             ).otherwise(
                 F.coalesce(
