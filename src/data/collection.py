@@ -275,7 +275,6 @@ def get_interest_info(
             F.min(F.struct("week", "v")).alias("_first"),
             F.count("v").alias("n_week_obs"),
         )
-        .select(
             F.col("client_id"),
             (F.col("_last")["v"] - F.col("_first")["v"]).alias("interest_flow"),
         )
