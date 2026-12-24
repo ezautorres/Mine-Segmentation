@@ -5,72 +5,118 @@ delivery.py
 Author : Ezau Faridh Torres Torres.
 Date   : December 2026.
 """
-from typing import Dict, Tuple
-from pyspark.sql import DataFrame, functions as F, types as T
-DELIVERY_SCHEMA: Dict[str, Tuple[str, T.DataType]] = {
-    "cuadrilla_id"              : ("fiidcuadrilla"                   , T.IntegerType()),
-    "week"                      : ("num_periodo_sem"                 , T.IntegerType()),
-    "gerency_id"                : ("fideptoid"                       , T.IntegerType()),
-    "segment"                   : ("segmento_id"                     , T.IntegerType()),
-    "final_segment"             : ("segmento"                        , T.StringType()),
-    "segment_origin"            : ("origen_etiqueta"                 , T.StringType()),
-    "n_original_clients"        : ("total_clientes"                  , T.LongType()),
-    "overdue_balance"           : ("fnsaldoatrasadocte_6"            , T.DecimalType(18, 2)),
-    "interest_flow"             : ("intereses_pagados_acum_master_6" , T.DecimalType(18, 2)),
-    "risk_cap_balance"          : ("saldocap_riesgo_6"               , T.DecimalType(18, 2)),
-    "outs_cap_balance"          : ("sld_capital_pendiente_6"         , T.DecimalType(18, 2)),
-    "paid_amount"               : ("mto_total_abono_6"               , T.DecimalType(18, 2)),
-    "paid_cap_balance"          : ("sld_capital_pagado_6"            , T.DecimalType(18, 2)),
-    "rt_segm_1_clients"         : ("tasa_clientes_relacional"        , T.DoubleType()),
-    "rt_segm_3_clients"         : ("tasa_clientes_vigente"           , T.DoubleType()),
-    "rt_bucket_0_clients"       : ("tasa_clientes_bucket_0"          , T.DoubleType()),
-    "rt_bucket_1_clients"       : ("tasa_clientes_bucket_1"          , T.DoubleType()),
-    "rt_bucket_2_clients"       : ("tasa_clientes_bucket_2"          , T.DoubleType()),
-    "rt_bucket_3_clients"       : ("tasa_clientes_bucket_3"          , T.DoubleType()),
-    "rt_bucket_4_6_clients"     : ("tasa_clientes_bucket_4_6"        , T.DoubleType()),
-    "rt_bucket_7_9_clients"     : ("tasa_clientes_bucket_7_9"        , T.DoubleType()),
-    "rt_G1_clients"             : ("tasa_clientes_G1"                , T.DoubleType()),
-    "rt_G2_clients"             : ("tasa_clientes_G2"                , T.DoubleType()),
-    "rt_G3_clients"             : ("tasa_clientes_G3"                , T.DoubleType()),
-    "rt_G4_clients"             : ("tasa_clientes_G4"                , T.DoubleType()),
-    "rt_GREEN_clients"          : ("tasa_clientes_verdes"            , T.DoubleType()),
-    "rt_YELLOW_clients"         : ("tasa_clientes_amarillos"         , T.DoubleType()),
-    "rt_RED_clients"            : ("tasa_clientes_rojos"             , T.DoubleType()),
-    "rt_risk_1_clients"         : ("tasa_clientes_riesgo_1"          , T.DoubleType()),
-    "rt_risk_2_clients"         : ("tasa_clientes_riesgo_2"          , T.DoubleType()),
-    "rt_risk_3_clients"         : ("tasa_clientes_riesgo_3"          , T.DoubleType()),
-    "rt_VIGENTE_status_plan"    : ("tasa_planes_vigentes"            , T.DoubleType()),
-    "rt_CUMPLIDO_status_plan"   : ("tasa_planes_cumplidos"           , T.DoubleType()),
-    "rt_INCUMPLIDO_status_plan" : ("tasa_planes_incumplidos"         , T.DoubleType()),
+import time
+from typing import Dict, Tuple, Optional
+from pyspark.sql import SparkSession, DataFrame, functions as F, types as T
+
+
+DELIVERY_SCHEMA: Dict[str, Tuple[Optional[str], T.DataType]] = {
+    "fiidcuadrilla"                : ("cuadrilla_id"                 , T.IntegerType()),
+    "id_gerencia"                  : ("gerency_id"                   , T.LongType()),
+    "fiv_media_clientes_6"         : ("n_original_clients"          , T.DoubleType()),
+    "fnv_media_fnsaldocapital_6"   : ("mean_weekly_outs_cap_balance" , T.DoubleType()),
+    "fnv_media_cobranza_interes_6" : ("mean_weekly_interest_flow"    , T.DoubleType()),
+    "fnv_rt_ctes_tot_ama_6"        : (None                           , T.DoubleType()),
+    "fnv_rt_ctes_tot_rojo_6"       : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_conectiv_6" : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_efectivo_6" : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_hogar_6"    : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_movilid_6"  : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_taz_6"      : (None                           , T.DoubleType()),
+    "fnv_rt_pct_cte_tor_6"         : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_renov_6"    : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sdocap_otros_6"    : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sols_dig_6"        : (None                           , T.DoubleType()),
+    "fnv_rt_pct_sols_verde_3"      : (None                           , T.DoubleType()),
+    "fnv_media_saldocap_riesgo_6"  : ("mean_weekly_risk_cap_balance" , T.DoubleType()),
+    "fnv_rt_sdoriesgo_x_cte_3"     : (None                           , T.DoubleType()),
+    "fnv_rt_pct_perdida_esperada"  : ("expected_loss"                , T.DoubleType()),
+    "fitipo_mina"                  : ("segment"                      , T.IntegerType()),
+    "sgmto_mina"                   : ("final_segment"                , T.StringType()),
+    "tasa_plan_cumplimiento_6"     : ("pct_CUMPLIDO_plan"            , T.DoubleType()),
+    "planes_cumplidos_6"           : (None                           , T.DoubleType()),
+    "total_planes_6"               : (None                           , T.DoubleType()),
+    "adicional_1_float"            : ("rt_G1_clients"                , T.DoubleType()),
+    "adicional_2_float"            : ("rt_G2_clients"                , T.DoubleType()),
+    "adicional_3_float"            : ("rt_G3_clients"                , T.DoubleType()),
+    "adicional_4_float"            : ("rt_G4_clients"                , T.DoubleType()),
+    "adicional_1_char"             : (None                           , T.StringType()),
+    "adicional_2_char"             : (None                           , T.StringType()),
+    "adicional_3_char"             : (None                           , T.StringType()),
+    "adicional_4_char"             : (None                           , T.StringType()),
+    "adicional_1_int"              : (None                           , T.IntegerType()),
+    "adicional_2_int"              : (None                           , T.IntegerType()),
+    "adicional_3_int"              : (None                           , T.IntegerType()),
+    "adicional_4_int"              : (None                           , T.IntegerType()),
+    "fcusuariocreacion"            : ("creation_user"                , T.StringType()),
+    "fdfechacreacion"              : ("creation_date"                , T.LongType()),
+    "num_periodo_sem"              : ("week"                         , T.IntegerType()),
 }
 
 
-def build_delivery(df: DataFrame) -> DataFrame:
+def build_delivery(
+    spark: SparkSession,
+    df: DataFrame,
+    n_depth_weeks: int,
+) -> DataFrame:
     """
     """
-    missing = [c for c in DELIVERY_SCHEMA if c not in df.columns]
+    df = _prepare_delivery(spark, df, n_depth_weeks)
+    missing = [
+        src for src, _ in DELIVERY_SCHEMA.values()
+        if src is not None and src not in df.columns
+    ]
     if missing:
         raise ValueError(f"Columns needed: {missing}")
 
     return df.select(
         *[
-            F.col(src).cast(dtype).alias(name)
-            for src, (name, dtype) in DELIVERY_SCHEMA.items()
+            (
+                F.lit(None) if src is None else F.col(src)
+            ).cast(dtype).alias(name)
+            for name, (src, dtype) in DELIVERY_SCHEMA.items()
         ]
     )
 
-"""
- |-- pct_outs_cap_balance_CONECTIVIDAD: double (nullable = true)
- |-- pct_outs_cap_balance_HOGAR: double (nullable = true)
- |-- pct_outs_cap_balance_MOVILIDAD: double (nullable = true)
- |-- pct_outs_cap_balance_EFECTIVO: double (nullable = true)
- |-- pct_outs_cap_balance_OTROS: double (nullable = true)
- |-- pct_outs_cap_balance_TAZ: double (nullable = true)
 
- |-- outs_cap_balance_CONECTIVIDAD: double (nullable = true)
- |-- outs_cap_balance_HOGAR: double (nullable = true)
- |-- outs_cap_balance_MOVILIDAD: double (nullable = true)
- |-- outs_cap_balance_EFECTIVO: double (nullable = true)
- |-- outs_cap_balance_OTROS: double (nullable = true)
- |-- outs_cap_balance_TAZ: double (nullable = true)
-"""
+def _prepare_delivery(
+    spark: SparkSession,
+    df: DataFrame,
+    n_depth_weeks: int,
+) -> DataFrame:
+    """
+    Adds the delivery columns that the scored table does not have.
+    The amounts come from the {col}_raw columns, in pesos: the ones
+    without the suffix are deflated for the model.
+    """
+    return (
+        df
+        .withColumn(
+            "mean_weekly_outs_cap_balance",
+            F.col("outs_cap_balance_raw") / (n_depth_weeks + 1)
+        )
+        .withColumn(
+            "mean_weekly_risk_cap_balance",
+            F.col("risk_cap_balance_raw") / (n_depth_weeks + 1)
+        )
+        .withColumn(
+            "mean_weekly_interest_flow",
+            F.col("interest_flow_raw") / n_depth_weeks
+        )
+        .withColumn(
+            "expected_loss",
+            F.col("risk_cap_balance_raw") / F.col("outs_cap_balance_raw")
+        )
+        .withColumn(
+            "pct_CUMPLIDO_plan",
+            F.col("n_CUMPLIDO_status_plan") / F.col("n_plans")
+        )
+        .withColumn(
+            "creation_user",
+            F.lit(spark.sparkContext.sparkUser())
+        )
+        .withColumn(
+            "creation_date",
+            F.lit(int(time.time() * 1000))
+        )
+    )

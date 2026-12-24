@@ -58,10 +58,6 @@ def get_model(
             min_weeks=min_weeks,
             logger=logger,
         )
-        #df_dataset = (
-        #    spark.table("ws_cyc_analitica.tt_1200456_mines_202640_35_6")
-        #    .where(F.col("week").between(202610, 202625))
-        #)
         logger.info("   Train dataset loaded successfully.")
 
         logger.info("   Exploring train dataset.")

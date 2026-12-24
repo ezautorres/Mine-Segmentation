@@ -103,7 +103,7 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
             # Applying model.
             logger.info("Running model.")
             scored = run_week(spark, df_score, seg, week)
-            out = build_delivery(scored)
+            out = build_delivery(spark, scored, n_depth_weeks)
 
             # Saving.
             logger.info("Saving final results.")

@@ -392,7 +392,8 @@ def _deflate_by_week(
 ) -> DataFrame:
     """
     Divides each amount column by the weekly median of that amount per
-    client. The deflated values replace the original columns.
+    client. The deflated values replace the original columns, which are
+    kept as {col}_raw (the delivery needs the amounts in pesos).
 
     The medians use the rows aggregated from long-time clients
     (has_features = 1) with n_total_clients > 0. Rows aggregated from
@@ -420,6 +421,7 @@ def _deflate_by_week(
         m = F.col(f"_m_{c}")
         out = (
             out
+            .withColumn(f"{c}_raw", F.col(c))
             .withColumn(
                 c,
                 F.when(m > 0, F.col(c) / m).otherwise(F.col(c))
