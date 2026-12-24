@@ -15,6 +15,7 @@ from data.dataset import get_dataset
 from data.delivery import build_delivery
 from data.labels_table import count_own_weeks
 from models.model import get_model, run_infer, run_week, evaluate_model
+from models.constants import CONFIRM_WEEKS
 from models.specs import default_shrink_specs
 SHRINK_SPECS = default_shrink_specs()
 params = load_params()
@@ -90,30 +91,30 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
         if production_mode:
 
+            # Own history in the published table. While it is shorter than
+            # CONFIRM_WEEKS, previous weeks are harvested to stabilize.
+            n_own_weeks = count_own_weeks(spark, week)
+            backfill = n_own_weeks < CONFIRM_WEEKS
+            n_extra_weeks = CONFIRM_WEEKS + 1 if backfill else 0
+            logger.info(
+                "Own weeks published before %s: %s.",
+                week, n_own_weeks,
+            )
+
             logger.info("Getting dataset to score.")
             df_score = get_dataset(
                 spark=spark,
                 pivot_week=week,
-                n_history_weeks=0,
+                n_history_weeks=n_extra_weeks,
                 n_depth_weeks=n_depth_weeks,
                 min_weeks=min_weeks,
                 logger=logger,
             )
             logger.info("Dataset to score loaded successfully.")
 
-            # Own history in the published table.
-            n_own_weeks = count_own_weeks(spark, week)
-            logger.info("Own weeks published before %s: %s.", week, n_own_weeks)
-            if n_own_weeks == 0:
-                logger.warning(
-                    "No own history: clean start. Only expected in the "
-                    "first official run; otherwise check that "
-                    "adicional_1_int is being published."
-                )
-
             # Applying model.
             logger.info("Running model.")
-            scored = run_week(spark, df_score, seg, week)
+            scored = run_week(spark, df_score, seg, week, backfill)
             out = build_delivery(spark, scored, n_depth_weeks)
 
             # Saving.

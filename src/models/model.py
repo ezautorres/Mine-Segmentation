@@ -164,17 +164,29 @@ def run_week(
     df: DataFrame,
     seg: Segmenter,
     week: int,
+    backfill: bool = False,
 ) -> DataFrame:
     """
     Weekly production run: scores the single week in df and
     stabilizes it with the labels already published for each
     cuadrilla.
 
+    With backfill (first official runs, with too few published
+    labels) df also has the previous weeks: the label is stabilized
+    over them as in run_infer and only 'week' is returned.
+
     The output uses the values of the published table:
     - segment: weekly label as its code in fitipo_mina (LABEL_CODES).
       Null for NO_LABEL, which has no code.
     - final_segment: stabilized label, as in sgmto_mina.
     """
+    if backfill:
+        return (
+            run_infer(df, seg)
+            .where(F.col("week") == week)
+            .withColumn("segment", lookup(LABEL_CODES, "segment"))
+        )
+
     code_labels = {code: lab for lab, code in LABEL_CODES.items()}
     history = (
         get_label_history(spark, week, CONFIRM_WEEKS)

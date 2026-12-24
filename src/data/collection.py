@@ -336,7 +336,8 @@ def get_orders_catalog(spark: SparkSession) -> DataFrame:
         .where(
             (F.col("id_pedido_pais") == 1)
             & (F.col("ind_seguro") == 0)
-            & (F.col("fec_surtimiento") >= 20260101)
+            & (F.col("est_pedido") == 1)
+            & (F.col("fec_surtimiento") >= 20190101)
         )
         .select(
 
