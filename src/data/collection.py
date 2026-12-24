@@ -420,7 +420,12 @@ def get_order_history(
             ).alias("order_id"),
 
             F.col("num_periodo_sem").alias("week"),
-            F.col("sld_capital_pendiente").alias("outs_cap_balance"),
+            F.when(
+                F.col("sld_capital_pendiente") <= 0,
+                F.lit(0)
+            ).otherwise(
+                F.col("sld_capital_pendiente")
+            ).alias("outs_cap_balance"),
             F.col("mto_total_abono").alias("paid_amount"),
             F.col("sld_capital_pagado").alias("paid_cap_balance"),
             F.col("fec_abono_sem"),
