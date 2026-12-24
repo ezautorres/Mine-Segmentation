@@ -51,11 +51,11 @@ LABEL_CODES : Dict[str, int] = {
 }
 
 # Origin of each weekly label (column segment_origin, scoring.score).
-ORIGIN_MODEL       : str = "MODEL"       # Eligible: k-means of the model.
-ORIGIN_PARTIAL     : str = "PARTIAL"     # Long-time clients, no requests or no plans.
-ORIGIN_FEW_CLIENTS : str = "FEW_CLIENTS" # Requests and plans, < MIN_CLIENTS long-time clients.
-ORIGIN_NO_TENURE   : str = "NO_TENURE"   # No long-time client: all its clients.
-ORIGIN_NO_DATA     : str = "NO_DATA"     # No feature with data: stays NO_LABEL.
+ORIGIN_MODEL       : str = "MODELO"          # Eligible: k-means of the model.
+ORIGIN_PARTIAL     : str = "INFO_PARCIAL"    # Long-time clients, no requests or no plans.
+ORIGIN_FEW_CLIENTS : str = "POCOS_CLIENTES"  # Requests and plans, < MIN_CLIENTS long-time clients.
+ORIGIN_NO_TENURE   : str = "SIN_ANTIGUEDAD"  # No long-time client: all its clients.
+ORIGIN_NO_DATA     : str = "SIN_INFO"        # No feature with data: stays NO_LABEL.
 ORIGINS : List[str] = [
     ORIGIN_MODEL,
     ORIGIN_PARTIAL,

@@ -41,7 +41,7 @@ DELIVERY_SCHEMA: Dict[str, Tuple[Optional[str], T.DataType]] = {
     "adicional_2_float"            : (None             , T.DoubleType()),
     "adicional_3_float"            : (None             , T.DoubleType()),
     "adicional_4_float"            : (None             , T.DoubleType()),
-    "adicional_1_char"             : (None             , T.StringType()),
+    "adicional_1_char"             : ("segment_origin" , T.StringType()),
     "adicional_2_char"             : (None             , T.StringType()),
     "adicional_3_char"             : (None             , T.StringType()),
     "adicional_4_char"             : (None             , T.StringType()),
