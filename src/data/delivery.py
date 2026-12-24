@@ -8,12 +8,13 @@ Date   : December 2026.
 import time
 from typing import Dict, Tuple, Optional
 from pyspark.sql import SparkSession, DataFrame, functions as F, types as T
+from .constants import LABELS_VERSION
 
 
 DELIVERY_SCHEMA: Dict[str, Tuple[Optional[str], T.DataType]] = {
     "fiidcuadrilla"                : ("cuadrilla_id"                 , T.IntegerType()),
     "id_gerencia"                  : ("gerency_id"                   , T.LongType()),
-    "fiv_media_clientes_6"         : ("n_original_clients"          , T.DoubleType()),
+    "fiv_media_clientes_6"         : ("n_original_clients"           , T.DoubleType()),
     "fnv_media_fnsaldocapital_6"   : ("mean_weekly_outs_cap_balance" , T.DoubleType()),
     "fnv_media_cobranza_interes_6" : ("mean_weekly_interest_flow"    , T.DoubleType()),
     "fnv_rt_ctes_tot_ama_6"        : (None                           , T.DoubleType()),
@@ -44,7 +45,7 @@ DELIVERY_SCHEMA: Dict[str, Tuple[Optional[str], T.DataType]] = {
     "adicional_2_char"             : (None                           , T.StringType()),
     "adicional_3_char"             : (None                           , T.StringType()),
     "adicional_4_char"             : (None                           , T.StringType()),
-    "adicional_1_int"              : (None                           , T.IntegerType()),
+    "adicional_1_int"              : ("labels_version"               , T.IntegerType()),
     "adicional_2_int"              : (None                           , T.IntegerType()),
     "adicional_3_int"              : (None                           , T.IntegerType()),
     "adicional_4_int"              : (None                           , T.IntegerType()),
@@ -110,6 +111,10 @@ def _prepare_delivery(
         .withColumn(
             "pct_CUMPLIDO_plan",
             F.col("n_CUMPLIDO_status_plan") / F.col("n_plans")
+        )
+        .withColumn(
+            "labels_version",
+            F.lit(LABELS_VERSION)
         )
         .withColumn(
             "creation_user",

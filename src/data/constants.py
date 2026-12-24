@@ -7,6 +7,11 @@ Date   : December 2026.
 """
 from typing import List, Dict, Tuple
 
+# Mark of this model in the published table (adicional_1_int). The rows
+# of the previous process have it null. A new value starts the label
+# history from scratch.
+LABELS_VERSION : int = 1
+
 SEGMS         : List[int] = [1, 3]
 DELAY_BUCKETS : List[str] = ["0", "1", "2", "3", "4_6", "7_9"]
 SEGM_G        : List[str] = ["G1", "G2", "G3", "G4"]

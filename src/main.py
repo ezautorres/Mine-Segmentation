@@ -13,6 +13,7 @@ from utils.spark_utils import SparkManager, save_table
 from utils.config import LoggerFactory, load_params
 from data.dataset import get_dataset
 from data.delivery import build_delivery
+from data.labels_table import count_own_weeks
 from models.model import get_model, run_infer, run_week, evaluate_model
 from models.specs import default_shrink_specs
 SHRINK_SPECS = default_shrink_specs()
@@ -99,6 +100,16 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
                 logger=logger,
             )
             logger.info("Dataset to score loaded successfully.")
+
+            # Own history in the published table.
+            n_own_weeks = count_own_weeks(spark, week)
+            logger.info("Own weeks published before %s: %s.", week, n_own_weeks)
+            if n_own_weeks == 0:
+                logger.warning(
+                    "No own history: clean start. Only expected in the "
+                    "first official run; otherwise check that "
+                    "adicional_1_int is being published."
+                )
 
             # Applying model.
             logger.info("Running model.")
