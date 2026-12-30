@@ -13,9 +13,7 @@ from utils.spark_utils import SparkManager, save_table
 from utils.config import LoggerFactory, load_params
 from data.dataset import get_dataset
 from data.delivery import build_delivery
-from data.labels_table import count_own_weeks
 from models.model import get_model, run_infer, run_week, evaluate_model
-from models.constants import CONFIRM_WEEKS
 from models.specs import default_shrink_specs
 SHRINK_SPECS = default_shrink_specs()
 params = load_params()
@@ -91,21 +89,11 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
         if production_mode:
 
-            # Own history in the published table. While it is shorter than
-            # CONFIRM_WEEKS, previous weeks are harvested to stabilize.
-            n_own_weeks = count_own_weeks(spark, week)
-            backfill = n_own_weeks < CONFIRM_WEEKS
-            n_extra_weeks = CONFIRM_WEEKS + 1 if backfill else 0
-            logger.info(
-                "Own weeks published before %s: %s.",
-                week, n_own_weeks,
-            )
-
             logger.info("Getting dataset to score.")
             df_score = get_dataset(
                 spark=spark,
                 pivot_week=week,
-                n_history_weeks=n_extra_weeks,
+                n_history_weeks=0,
                 n_depth_weeks=n_depth_weeks,
                 min_weeks=min_weeks,
                 logger=logger,
@@ -114,8 +102,8 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
             # Applying model.
             logger.info("Running model.")
-            scored = run_week(spark, df_score, seg, week, backfill)
-            out = build_delivery(spark, scored, n_depth_weeks)
+            scored = run_week(spark, df_score, seg, week)
+            out = build_delivery(spark, scored)
 
             # Saving.
             logger.info("Saving final results.")
@@ -124,10 +112,9 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
         else:
 
-            # Evaluation on the big table (several weeks).
+            # Evaluation on several weeks.
             logger.info("Getting dataset to score.")
-            df_score = spark.table("ws_cyc_analitica.tt_1200456_mines_202651_8_6")
-            #df_score = spark.table("ws_cyc_analitica.tt_1200456_mines_202640_35_6")
+            df_score = spark.table("ws_cyc_analitica.tt_1200456_mines_final_data")
             logger.info("Dataset to score loaded successfully.")
 
             # Applying model.
@@ -135,8 +122,7 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
             scored = run_infer(df_score, seg)
 
             logger.info("Evaluating model.")
-            df_rf = spark.table("ws_cyc_analitica.tt_1200456_mines_rf_202643_202651")
-            #df_rf = spark.table("ws_cyc_analitica.tt_1200456_mines_rf_202605_202640")
+            df_rf = spark.table("ws_cyc_analitica.tt_1200456_mines_rf_202605_202650")
             evaluate_model(scored, df_score, df_rf, train_pivot_week, seg)
 
             # Last processing.

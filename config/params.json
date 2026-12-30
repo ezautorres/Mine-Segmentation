@@ -9,7 +9,7 @@
     "model_path"        : "../trained",
     "CONFIG"            : {
         "block_weights" : {},
-        "drop_cols"     : []
+        "drop_cols"     : ["status_plans_MIX_ilr1", "status_plans_MIX_ilr2"]
     },
 
     "train_mode"        : false,

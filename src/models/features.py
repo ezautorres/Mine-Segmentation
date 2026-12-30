@@ -159,8 +159,8 @@ def build_features(
     n_historical_orders = _coalesce_numerical_column("n_historical_orders")
     n_current_orders = _coalesce_numerical_column("n_current_orders")
     n_clients_with_current_orders = _coalesce_numerical_column("n_clients_with_current_orders")
-    n_reqs = _coalesce_numerical_column("n_reqs")
-    n_plans = _coalesce_numerical_column("n_plans")
+    n_reqs = _coalesce_numerical_column("n_reqs_adj")
+    n_plans = _coalesce_numerical_column("n_plans_adj")
 
 
     df = (
@@ -389,11 +389,16 @@ def _deflate_by_week(
         "paid_cap_balance",
         "overdue_balance",
     ),
+    counts: Tuple = ("n_plans", "n_reqs"),
 ) -> DataFrame:
     """
     Divides each amount column by the weekly median of that amount per
     client. The deflated values replace the original columns, which are
-    kept as {col}_raw (the delivery needs the amounts in pesos).
+    kept as {col}_raw.
+
+    The counts are divided the same way, but into new {col}_adj columns:
+    the original counts are denominators of the shrunk rates and define
+    the eligibility, so they must not change.
 
     The medians use the rows aggregated from long-time clients
     (has_features = 1) with n_total_clients > 0. Rows aggregated from
@@ -411,7 +416,7 @@ def _deflate_by_week(
                 F.expr(
                     f"percentile_approx({c} / n_total_clients, 0.5)"
                 ).alias(f"_m_{c}")
-                for c in cols
+                for c in (*cols, *counts)
             ]
         )
     )
@@ -428,7 +433,17 @@ def _deflate_by_week(
             )
         )
 
-    return out.drop(*[f"_m_{c}" for c in cols])
+    for c in counts:
+        m = F.col(f"_m_{c}")
+        out = (
+            out
+            .withColumn(
+                f"{c}_adj",
+                F.when(m > 0, F.col(c) / m).otherwise(F.col(c))
+            )
+        )
+
+    return out.drop(*[f"_m_{c}" for c in (*cols, *counts)])
 
 
 def _ilr(

@@ -694,3 +694,19 @@ def _get_admissible_clients(
         )
         .select("client_id", "long_time_flag")
     )
+
+
+
+def get_cuadrilla_type(spark: SparkSession) -> DataFrame:
+    """
+    Type of each (cuadrilla_id, week). It only travels to the
+    delivery: the model does not use it.
+    """
+    return (
+        spark.table("rd_baz_bdclientes.rd_tacuadrillas")
+        .select(
+            F.col("fiidcuadrilla").alias("cuadrilla_id"),
+            F.col("fisemana").alias("week"),
+            F.col("fitipocuadrilla").alias("cuadrilla_type"),
+        )
+    )

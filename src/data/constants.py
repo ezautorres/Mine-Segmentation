@@ -7,7 +7,7 @@ Date   : December 2026.
 """
 from typing import List, Dict, Tuple
 
-# Mark of this model in the published table (adicional_1_int). The rows
+# Mark of this model in the published table (adicional_3_int). The rows
 # of the previous process have it null. A new value starts the label
 # history from scratch.
 LABELS_VERSION : int = 1

@@ -188,7 +188,6 @@ def check_rf(df_rf: DataFrame, df: DataFrame) -> DataFrame:
             F.sum("collection").alias("collection"),
             F.sum("required_payment").alias("required_payment"),
             F.sum("delay_debt").alias("delay_debt"),
-            F.avg("week_delay").alias("avg_week_delay"),
         )
         .where(
             (F.col("final_segment").isNotNull()) &
