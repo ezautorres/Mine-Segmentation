@@ -11,6 +11,7 @@ import time
 from pyspark.sql import SparkSession
 from utils.spark_utils import SparkManager, save_table
 from utils.config import LoggerFactory, load_params
+from data.collection import get_cuadrilla_type
 from data.dataset import get_dataset
 from data.delivery import build_delivery
 from models.model import get_model, run_infer, run_week, evaluate_model
@@ -127,6 +128,11 @@ def main(spark: SparkSession, log_path: str = "../logs.log") -> None:
 
             # Last processing.
             logger.info("Processing final information.")
+            scored = scored.join(
+                get_cuadrilla_type(spark),
+                on=["cuadrilla_id", "week"],
+                how="left",
+            )
 
             # Saving.
             logger.info("Saving final results.")

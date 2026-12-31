@@ -156,7 +156,17 @@ def run_infer(df: DataFrame, seg: Segmenter) -> DataFrame:
     across those weeks. segment_origin says how each
     weekly label was obtained.
     """
-    return stabilize_labels(score(df, seg), CONFIRM_WEEKS)
+    return (
+        stabilize_labels(score(df, seg), CONFIRM_WEEKS)
+        .withColumn(
+            "segment_code",
+            lookup(LABEL_CODES, "segment")
+        )
+        .withColumn(
+            "final_segment_code",
+            lookup(LABEL_CODES, "final_segment")
+        )
+    )
 
 
 def run_week(
